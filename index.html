@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>اقرأ</title>
+<meta name="description" content="اقرأ — مكتبتك الشخصية: كتبك، مكانك، وملاحظاتك">
+<meta name="theme-color" content="#0d5c4a">
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="اقرأ">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./assets/app.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ============ المكتبة ============ -->
+  <section id="view-library" class="view">
+    <header class="topbar">
+      <div class="brand">
+        <h1>اقرأ</h1>
+        <p class="brand-sub">مكتبتك الشخصية</p>
+      </div>
+      <button class="icon-btn" id="btn-search-all" aria-label="بحث في الكتب">بحث</button>
+    </header>
+
+    <div class="searchbar">
+      <input id="lib-search" type="search" inputmode="search" placeholder="ابحث في عناوين كتبك" aria-label="بحث في العناوين">
+    </div>
+
+    <div id="continue-card"></div>
+
+    <div class="chips" id="shelf-chips"></div>
+
+    <div class="grid" id="library-grid"></div>
+    <div class="empty" id="lib-empty" hidden>
+      <p>لا كتب في هذا الرف بعد.</p>
+    </div>
+    <div class="foot-space"></div>
+  </section>
+
+  <!-- ============ صفحة الكتاب ============ -->
+  <section id="view-book" class="view" hidden>
+    <header class="topbar">
+      <button class="icon-btn" data-back="library" aria-label="رجوع">رجوع</button>
+      <h2 id="book-head-title" class="topbar-title"></h2>
+      <button class="icon-btn" id="book-menu" aria-label="خيارات">خيارات</button>
+    </header>
+    <div id="book-hero"></div>
+    <div id="book-body"></div>
+    <div class="foot-space"></div>
+  </section>
+
+  <!-- ============ القارئ ============ -->
+  <section id="view-reader" class="view reader" hidden>
+    <header class="reader-bar">
+      <button class="icon-btn" id="rd-back" aria-label="رجوع">رجوع</button>
+      <div class="rd-titles">
+        <strong id="rd-book"></strong>
+        <span id="rd-chapter"></span>
+      </div>
+      <button class="icon-btn" id="rd-toc" aria-label="الفهرس">الفهرس</button>
+    </header>
+    <div class="progress" id="rd-progress"><i></i></div>
+    <main class="reader-scroll" id="rd-scroll">
+      <article id="rd-article" class="prose"></article>
+      <div class="chapter-nav" id="rd-chnav"></div>
+    </main>
+    <footer class="reader-foot">
+      <button id="rd-prev">السابق</button>
+      <button id="rd-pos" class="rd-pos">٠٪</button>
+      <button id="rd-next">التالي</button>
+      <button id="rd-aa" class="rd-aa" aria-label="إعدادات القراءة">Aa</button>
+    </footer>
+  </section>
+
+  <!-- ============ الرفوف ============ -->
+  <section id="view-shelves" class="view" hidden>
+    <header class="topbar">
+      <div class="brand"><h1>الرفوف</h1><p class="brand-sub">رتّب مكتبتك كما تحب</p></div>
+      <button class="icon-btn" id="shelf-new">رف جديد</button>
+    </header>
+    <div id="shelves-list" class="shelf-list"></div>
+    <div class="foot-space"></div>
+  </section>
+
+  <!-- ============ الإعدادات ============ -->
+  <section id="view-settings" class="view" hidden>
+    <header class="topbar">
+      <div class="brand"><h1>الإعدادات</h1><p class="brand-sub">اقرأ</p></div>
+    </header>
+    <div class="settings" id="settings-body"></div>
+    <div class="foot-space"></div>
+  </section>
+
+  <!-- ============ شريط التنقل ============ -->
+  <nav class="tabbar" id="tabbar">
+    <button data-view="library" class="tab active"><span>المكتبة</span></button>
+    <button data-view="shelves" class="tab"><span>الرفوف</span></button>
+    <button id="tab-add" class="tab tab-add"><span>إضافة كتاب</span></button>
+    <button data-view="settings" class="tab"><span>الإعدادات</span></button>
+  </nav>
+
+  <!-- ============ الأوراق المنبثقة ============ -->
+  <div class="scrim" id="scrim" hidden></div>
+
+  <div class="sheet" id="sheet-toc" hidden>
+    <div class="sheet-head"><h3>الفهرس</h3><button class="icon-btn" data-close>إغلاق</button></div>
+    <div class="sheet-body" id="toc-body"></div>
+  </div>
+
+  <div class="sheet" id="sheet-aa" hidden>
+    <div class="sheet-head"><h3>القراءة</h3><button class="icon-btn" data-close>تم</button></div>
+    <div class="sheet-body" id="aa-body"></div>
+  </div>
+
+  <div class="sheet" id="sheet-add" hidden>
+    <div class="sheet-head"><h3>إضافة كتاب</h3><button class="icon-btn" data-close>إلغاء</button></div>
+    <div class="sheet-body" id="add-body"></div>
+  </div>
+
+  <div class="sheet" id="sheet-search" hidden>
+    <div class="sheet-head"><h3>البحث</h3><button class="icon-btn" data-close>إغلاق</button></div>
+    <div class="sheet-body" id="search-body"></div>
+  </div>
+
+  <div class="sheet" id="sheet-fn" hidden>
+    <div class="sheet-head"><h3>الحاشية</h3><button class="icon-btn" data-close>إغلاق</button></div>
+    <div class="sheet-body" id="fn-body"></div>
+  </div>
+
+  <div class="sheet" id="sheet-menu" hidden>
+    <div class="sheet-head"><h3>خيارات الكتاب</h3><button class="icon-btn" data-close>إغلاق</button></div>
+    <div class="sheet-body" id="menu-body"></div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+<script src="./assets/app.js"></script>
+</body>
+</html>

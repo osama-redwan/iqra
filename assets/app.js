@@ -1,0 +1,973 @@
+'use strict';
+/* =========================================================
+   اقرأ — مكتبة قراءة شخصية
+   ========================================================= */
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const ARD = '٠١٢٣٤٥٦٧٨٩';
+const ar = n => String(n).replace(/\d/g, d => ARD[+d]);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const stripTags = s => String(s).replace(/<sup[^>]*>.*?<\/sup>/g, '').replace(/<[^>]+>/g, '');
+const normAr = s => String(s)
+  .replace(/[\u064b-\u0652\u0670\u06d6-\u06ed\u0640]/g, '')
+  .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+  .replace(/[٠-٩]/g, d => String(ARD.indexOf(d)));
+
+/* ------------------------- قاعدة البيانات ------------------------- */
+const DB = (() => {
+  let p = null;
+  const open = () => {
+    if (!p) p = new Promise((res, rej) => {
+      const r = indexedDB.open('iqra', 1);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('docs')) db.createObjectStore('docs', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
+        if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    return p;
+  };
+  const run = async (store, mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction(store, mode);
+      const req = fn(t.objectStore(store));
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  };
+  return {
+    get: (s, k) => run(s, 'readonly', o => o.get(k)),
+    put: (s, v, k) => run(s, 'readwrite', o => (k === undefined ? o.put(v) : o.put(v, k))),
+    del: (s, k) => run(s, 'readwrite', o => o.delete(k)),
+    all: s => run(s, 'readonly', o => o.getAll()),
+    keys: s => run(s, 'readonly', o => o.getAllKeys()),
+  };
+})();
+
+/* ------------------------- الحالة ------------------------- */
+const S = {
+  builtin: [],        // meta list from books/index.json
+  uploads: [],        // meta list of added books
+  docs: new Map(),    // id -> full doc
+  pos: {},            // id -> {ch,bi,delta,frac,at}
+  marks: [],          // [{id,bookId,ch,bi,text,note,at}]
+  shelves: [],        // [{id,name,at}]
+  assign: {},         // bookId -> [shelfId]
+  settings: { fs: 20, lh: 1.95, theme: 'auto', font: 'amiri' },
+  filter: 'all',
+  query: '',
+};
+
+const SETTINGS_KEY = 'iqra.settings';
+const loadSettings = () => {
+  try { Object.assign(S.settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); } catch (e) {}
+};
+const saveSettings = () => {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(S.settings));
+  applySettings();
+};
+function applySettings() {
+  const root = document.documentElement;
+  const dark = S.settings.theme === 'dark' ||
+    (S.settings.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  root.dataset.theme = dark ? 'dark' : 'light';
+  root.dataset.font = S.settings.font;
+  root.style.setProperty('--fs', S.settings.fs + 'px');
+  root.style.setProperty('--lh', String(S.settings.lh));
+  const m = document.querySelector('meta[name=theme-color]');
+  if (m) m.setAttribute('content', dark ? '#0e1311' : '#0d5c4a');
+}
+
+/* ------------------------- أدوات واجهة ------------------------- */
+let toastT;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { t.hidden = true; }, 2200);
+}
+function openSheet(id) {
+  closeSheets(true);
+  $('#scrim').hidden = false;
+  const s = $('#' + id);
+  s.hidden = false;
+}
+function closeSheets(keepScrim) {
+  ['sheet-toc', 'sheet-aa', 'sheet-add', 'sheet-search', 'sheet-fn', 'sheet-menu'].forEach(id => { $('#' + id).hidden = true; });
+  if (!keepScrim) $('#scrim').hidden = true;
+}
+$('#scrim').addEventListener('click', () => closeSheets());
+$$('[data-close]').forEach(b => b.addEventListener('click', () => closeSheets()));
+
+/* ------------------------- التنقل ------------------------- */
+const VIEWS = ['library', 'book', 'shelves', 'settings'];
+let currentView = 'library';
+function showView(name, push = true) {
+  VIEWS.forEach(v => { const el = $('#view-' + v); if (el) el.hidden = (v !== name); });
+  currentView = name;
+  $$('#tabbar .tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
+  if (push && history.state?.view !== name) history.pushState({ view: name }, '');
+  window.scrollTo(0, 0);
+}
+$$('#tabbar .tab').forEach(t => {
+  if (t.dataset.view) t.addEventListener('click', () => {
+    if (t.dataset.view === 'shelves') renderShelves();
+    if (t.dataset.view === 'settings') renderSettings();
+    showView(t.dataset.view);
+  });
+});
+window.addEventListener('popstate', e => {
+  if (R.doc) { closeReader(); return; }
+  const v = e.state?.view || 'library';
+  if (v === 'shelves') renderShelves();
+  if (v === 'settings') renderSettings();
+  showView(v, false);
+});
+
+/* ------------------------- بيانات المكتبة ------------------------- */
+async function loadLibrary() {
+  loadSettings(); applySettings();
+  S.pos = (await DB.get('kv', 'pos')) || {};
+  S.marks = (await DB.get('kv', 'marks')) || [];
+  S.shelves = (await DB.get('kv', 'shelves')) || [];
+  S.assign = (await DB.get('kv', 'assign')) || {};
+  S.uploads = (await DB.get('kv', 'uploads')) || [];
+  try {
+    const r = await fetch('./books/index.json', { cache: 'no-cache' });
+    S.builtin = (await r.json()).books || [];
+  } catch (e) { S.builtin = []; }
+  renderLibrary();
+  renderContinue();
+}
+
+const allMeta = () => [...S.builtin, ...S.uploads];
+const metaById = id => allMeta().find(b => b.id === id);
+const seriesOf = meta => meta.series ? allMeta().filter(b => b.series === meta.series).sort((a, b) => a.order - b.order) : null;
+
+/* ------------------------- الغلاف ------------------------- */
+function coverHTML(meta, cls = '') {
+  const idx = Math.abs(hash(meta.series || meta.id)) % 6;
+  return `<div class="cover cv-${idx + 1} ${cls}">
+    ${meta.series ? `<div class="cv-series">${esc(meta.series)}</div>` : '<div class="cv-series">&#8203;</div>'}
+    <div class="cv-title">${esc(meta.title)}</div>
+    <div class="cv-rule"></div>
+    <div class="cv-sub">${esc(meta.subtitle || meta.author || '')}</div>
+  </div>`;
+}
+function hash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; }
+
+/* ------------------------- المكتبة ------------------------- */
+function visibleShelves() {
+  return [{ id: 'all', name: 'الكل' }, { id: 'reading', name: 'أقرأه الآن' }, { id: 'new', name: 'لم يبدأ' },
+  ...S.shelves.map(s => ({ id: s.id, name: s.name }))];
+}
+function inShelf(meta, shelf) {
+  if (shelf === 'all') return true;
+  if (shelf === 'reading') { const p = S.pos[meta.id]; return p && p.frac < 0.995; }
+  if (shelf === 'new') return !S.pos[meta.id];
+  return (S.assign[meta.id] || []).includes(shelf);
+}
+function renderChips() {
+  const wrap = $('#shelf-chips');
+  wrap.innerHTML = visibleShelves().map(s =>
+    `<button class="chip ${S.filter === s.id ? 'active' : ''}" data-shelf="${s.id}">${esc(s.name)}</button>`).join('');
+  $$('.chip', wrap).forEach(c => c.addEventListener('click', () => { S.filter = c.dataset.shelf; renderChips(); renderLibrary(); }));
+}
+
+function renderLibrary() {
+  renderChips();
+  const q = normAr(S.query.trim());
+  let items = allMeta().filter(m => inShelf(m, S.filter));
+  if (q) items = items.filter(m => normAr(m.title + ' ' + (m.subtitle || '') + ' ' + (m.series || '')).includes(q));
+
+  // اجمع السلاسل في بطاقة واحدة
+  const seen = new Set(); const cards = [];
+  for (const m of items) {
+    if (m.series) {
+      if (seen.has(m.series)) continue;
+      seen.add(m.series);
+      cards.push({ type: 'series', meta: m, parts: seriesOf(m).filter(p => inShelf(p, S.filter) || true) });
+    } else cards.push({ type: 'book', meta: m });
+  }
+
+  const grid = $('#library-grid');
+  grid.innerHTML = cards.map(c => {
+    if (c.type === 'series') {
+      const parts = c.parts;
+      const prog = Math.round(100 * parts.reduce((a, p) => a + progressOf(p.id), 0) / Math.max(1, parts.length));
+      return `<div class="bookcard" data-series="${esc(c.meta.series)}">
+        ${coverHTML({ ...c.meta, title: c.meta.series, subtitle: `${ar(parts.length)} أقسام` })}
+        <div class="bc-title">${esc(c.meta.series)}</div>
+        <div class="bc-meta">${ar(parts.length)} أقسام</div>
+        <div class="bc-prog"><i style="width:${prog}%"></i></div>
+      </div>`;
+    }
+    const m = c.meta; const p = progressOf(m.id);
+    return `<div class="bookcard" data-book="${esc(m.id)}">
+      ${coverHTML(m)}
+      <div class="bc-title">${esc(m.title)}</div>
+      <div class="bc-meta">${m.type === 'pdf' ? 'ملف PDF' : ar(m.chapters || 0) + ' فصلًا'}${p > 0 ? ' · ' + ar(Math.round(p * 100)) + '٪' : ''}</div>
+      <div class="bc-prog"><i style="width:${Math.round(p * 100)}%"></i></div>
+    </div>`;
+  }).join('');
+
+  $('#lib-empty').hidden = cards.length > 0;
+  $$('.bookcard', grid).forEach(el => {
+    el.addEventListener('click', () => {
+      if (el.dataset.series) return openSeries(el.dataset.series);
+      openBook(el.dataset.book);
+    });
+  });
+}
+const progressOf = id => (S.pos[id] ? Math.min(1, S.pos[id].frac) : 0);
+
+function openSeries(name) {
+  const parts = allMeta().filter(b => b.series === name).sort((a, b) => a.order - b.order);
+  openSheet('menu');
+  $('#menu-body').innerHTML = `<div class="toc-list">${parts.map(p => `
+    <div class="toc-row" data-book="${esc(p.id)}">
+      <span class="tr-t">${esc(p.title)}</span>
+      <span class="tr-cur">${ar(Math.round(progressOf(p.id) * 100))}٪</span>
+    </div>`).join('')}</div>`;
+  $$('#menu-body .toc-row').forEach(r => r.addEventListener('click', () => { closeSheets(); openBook(r.dataset.book); }));
+}
+
+function renderContinue() {
+  const entries = Object.entries(S.pos).filter(([id, p]) => p && p.frac < 0.995 && metaById(id));
+  entries.sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+  const card = $('#continue-card');
+  if (!entries.length) { card.innerHTML = ''; return; }
+  const [id, p] = entries[0];
+  const m = metaById(id);
+  card.innerHTML = `<div class="cont" data-book="${esc(id)}">
+    <div class="cont-cover">${coverHTML(m)}</div>
+    <div class="cont-txt">
+      <div class="cont-kicker">تابع من حيث توقفت</div>
+      <div class="cont-title">${esc(m.title)}</div>
+      <div class="cont-ch">${esc(p.chTitle || '')}</div>
+      <div class="cont-bar"><i style="width:${Math.round(p.frac * 100)}%"></i></div>
+    </div>
+    <button class="cont-go">تابع</button>
+  </div>`;
+  $('.cont', card).addEventListener('click', () => resume(id));
+}
+
+$('#lib-search').addEventListener('input', debounce(e => { S.query = e.target.value; renderLibrary(); }, 140));
+$('#btn-search-all').addEventListener('click', () => openSearch(null));
+
+/* ------------------------- صفحة الكتاب ------------------------- */
+let currentBookId = null;
+async function openBook(id) {
+  const meta = metaById(id);
+  if (!meta) return;
+  currentBookId = id;
+  showView('book');
+  $('#book-head-title').textContent = meta.title;
+
+  const p = S.pos[id];
+  const hero = $('#book-hero');
+  hero.innerHTML = `<div class="hero">
+    <div style="width:118px;flex:none">${coverHTML(meta)}</div>
+    <div class="hero-info">
+      <h2>${esc(meta.title)}</h2>
+      ${meta.subtitle ? `<div class="hi-sub">${esc(meta.subtitle)}</div>` : ''}
+      <div class="hi-meta">${esc(meta.role || '')} ${esc(meta.author || '')}${meta.year ? ' · ' + esc(meta.year) : ''}</div>
+      <div class="hi-meta">${meta.type === 'pdf' ? 'ملف PDF' : ar(meta.chapters || 0) + ' فصلًا'}</div>
+      <div class="hero-actions">
+        <button class="btn primary" id="btn-read">${p ? 'تابع من حيث توقفت' : 'ابدأ القراءة'}</button>
+        ${meta.type === 'pdf' ? '' : '<button class="btn" id="btn-book-search">بحث في الكتاب</button>'}
+      </div>
+    </div>
+  </div>`;
+
+  const body = $('#book-body');
+  body.innerHTML = `<div class="section"><h3>${meta.type === 'pdf' ? 'الملف' : 'الفهرس'}</h3><div id="book-toc-wrap"></div></div>
+    <div class="section"><h3>العلامات والملاحظات</h3><div id="book-marks-wrap"></div></div>`;
+
+  if (meta.type === 'pdf') {
+    $('#book-toc-wrap').innerHTML = `<div class="set-note">هذا الكتاب ملف PDF محفوظ في التطبيق. يفتح في عارض الجهاز.</div>`;
+    $('#btn-read').textContent = 'افتح الملف';
+    $('#btn-read').addEventListener('click', () => openPdf(id));
+  } else {
+    const doc = await getDoc(id);
+    if (!doc) { $('#book-toc-wrap').innerHTML = '<div class="set-note">تعذّر تحميل الكتاب. تأكد من الاتصال ثم أعد المحاولة.</div>'; return; }
+    const curCh = S.pos[id]?.ch ?? -1;
+    $('#book-toc-wrap').innerHTML = `<div class="toc-list">${doc.chapters.map((c, i) => `
+      <div class="toc-row" data-ch="${i}">
+        <span class="tr-n">${ar(i + 1)}</span>
+        <span class="tr-t">${esc(c.t || 'فصل')}</span>
+        ${i === curCh ? '<span class="tr-cur">موضعك</span>' : ''}
+      </div>`).join('')}</div>`;
+    $$('#book-toc-wrap .toc-row').forEach(r => r.addEventListener('click', () => openReader(id, +r.dataset.ch)));
+    $('#btn-read').addEventListener('click', () => resume(id));
+    $('#btn-book-search').addEventListener('click', () => openSearch(id));
+  }
+  renderMarks(id);
+  $('#book-menu').onclick = () => bookMenu(id);
+  $$('[data-back]').forEach(b => { if (b.dataset.back === 'library') b.onclick = () => showView('library'); });
+}
+
+async function openPdf(id) {
+  const blob = await DB.get('blobs', id);
+  if (!blob) return toast('الملف غير موجود');
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function renderMarks(id) {
+  const wrap = $('#book-marks-wrap');
+  if (!wrap) return;
+  const list = S.marks.filter(m => m.bookId === id).sort((a, b) => b.at - a.at);
+  if (!list.length) { wrap.innerHTML = '<div class="set-note">لا علامات بعد. أثناء القراءة اضغط «خيارات» ثم «ضع علامة».</div>'; return; }
+  wrap.innerHTML = `<div class="toc-list">${list.map(m => `
+    <div class="mark-row" data-mark="${esc(m.id)}">
+      <div class="mr-txt">${m.note ? '<b>ملاحظة:</b> ' + esc(m.note) : esc(m.text || '')}
+        <div class="mr-meta">${esc(m.chTitle || '')}</div></div>
+      <button class="mr-del" data-del="${esc(m.id)}">حذف</button>
+    </div>`).join('')}</div>`;
+  $$('.mark-row', wrap).forEach(r => r.addEventListener('click', e => {
+    if (e.target.dataset.del) return;
+    const m = S.marks.find(x => x.id === r.dataset.mark);
+    openReader(m.bookId, m.ch, m.bi);
+  }));
+  $$('.mr-del', wrap).forEach(b => b.addEventListener('click', async e => {
+    e.stopPropagation();
+    S.marks = S.marks.filter(x => x.id !== b.dataset.del);
+    await DB.put('kv', S.marks, 'marks');
+    renderMarks(id); toast('حُذفت العلامة');
+  }));
+}
+
+function bookMenu(id) {
+  const meta = metaById(id);
+  const shelves = S.shelves;
+  const mine = S.assign[id] || [];
+  openSheet('menu');
+  $('#menu-body').innerHTML = `
+    <div class="field"><label>الرفوف</label>
+      ${shelves.length ? shelves.map(s => `<label class="set-row" style="border:0;padding:10px 0">
+        <input type="checkbox" data-sh="${esc(s.id)}" ${mine.includes(s.id) ? 'checked' : ''}>
+        <span class="sr-label">${esc(s.name)}</span></label>`).join('')
+      : '<div class="set-note">لا رفوف بعد. أنشئ رفًا من صفحة «الرفوف».</div>'}
+    </div>
+    ${meta.type === 'pdf' ? '' : '<button class="btn wide" id="m-search">بحث في الكتاب</button>'}
+    <div style="height:10px"></div>
+    ${meta.source === 'upload' ? '<button class="btn wide set-danger" id="m-del">حذف الكتاب من المكتبة</button>' : ''}
+  `;
+  $$('#menu-body [data-sh]').forEach(cb => cb.addEventListener('change', async () => {
+    const list = new Set(S.assign[id] || []);
+    cb.checked ? list.add(cb.dataset.sh) : list.delete(cb.dataset.sh);
+    S.assign[id] = [...list];
+    await DB.put('kv', S.assign, 'assign');
+    toast('تم تحديث الرف');
+  }));
+  const ms = $('#m-search'); if (ms) ms.onclick = () => { closeSheets(); openSearch(id); };
+  const md = $('#m-del'); if (md) md.onclick = async () => {
+    if (!confirm('حذف «' + meta.title + '» من المكتبة؟')) return;
+    await DB.del('docs', id); await DB.del('blobs', id);
+    S.uploads = S.uploads.filter(b => b.id !== id);
+    await DB.put('kv', S.uploads, 'uploads');
+    delete S.assign[id]; delete S.pos[id];
+    await DB.put('kv', S.assign, 'assign'); await DB.put('kv', S.pos, 'pos');
+    closeSheets(); renderLibrary(); renderContinue(); showView('library');
+    toast('حُذف الكتاب');
+  };
+}
+
+/* ------------------------- تحميل نص الكتاب ------------------------- */
+async function getDoc(id) {
+  if (S.docs.has(id)) return S.docs.get(id);
+  const meta = metaById(id);
+  if (!meta) return null;
+  let doc = null;
+  if (meta.source === 'upload') doc = await DB.get('docs', id);
+  else {
+    try {
+      const r = await fetch('./books/' + id + '.json');
+      doc = await r.json();
+    } catch (e) { doc = null; }
+  }
+  if (doc) S.docs.set(id, doc);
+  return doc;
+}
+
+/* ------------------------- القارئ ------------------------- */
+const R = { doc: null, id: null, ch: 0, rendered: 0, blocks: [], chTitle: '' };
+const CHUNK = 220;
+
+async function openReader(id, ch = 0, bi = null, delta = 0) {
+  const meta = metaById(id);
+  if (!meta || meta.type === 'pdf') return openPdf(id);
+  const doc = await getDoc(id);
+  if (!doc) return toast('تعذّر تحميل الكتاب');
+  R.doc = doc; R.id = id; R.ch = Math.max(0, Math.min(ch, doc.chapters.length - 1));
+  R.savedBi = bi; R.savedDelta = delta;
+  $('#view-reader').hidden = false;
+  history.pushState({ reader: true }, '');
+  renderChapter();
+}
+
+function closeReader() {
+  savePos(true);
+  $('#view-reader').hidden = true;
+  R.doc = null;
+  if (currentBookId) openBook(currentBookId); else showView('library', false);
+}
+
+function renderChapter() {
+  const doc = R.doc, ch = doc.chapters[R.ch];
+  R.blocks = ch.blocks || [];
+  R.chTitle = ch.t || '';
+  R.rendered = 0;
+  R.fns = ch.fns || {};
+  $('#rd-book').textContent = doc.title;
+  $('#rd-chapter').textContent = R.chTitle;
+  const art = $('#rd-article');
+  art.innerHTML = `<h1 class="ch" data-bi="-1">${esc(R.chTitle || '')}</h1>`;
+  appendChunk();
+  // ضع علامة الوصول إن وُجدت
+  if (R.savedBi != null && R.savedBi >= 0) {
+    while (R.rendered <= R.savedBi && R.rendered < R.blocks.length) appendChunk();
+    const el = art.querySelector(`[data-bi="${R.savedBi}"]`);
+    const sc = $('#rd-scroll');
+    if (el) {
+      const r = el.getBoundingClientRect(), srect = sc.getBoundingClientRect();
+      sc.scrollTop = sc.scrollTop + (r.top - srect.top) - 6 + (R.savedDelta || 0);
+    } else sc.scrollTop = 0;
+    R.savedBi = null;
+  } else {
+    $('#rd-scroll').scrollTop = 0;
+  }
+  renderChapterNav();
+  updateProgress();
+}
+
+function blockHTML(b, i) {
+  const k = b.k;
+  let cls = '';
+  if (k === 'h1') cls = 'h2'; else if (k === 'h2') cls = 'h3'; else if (k === 'h3' || k === 'h4') cls = 'h4';
+  let html = b.t.replace(/﴿([^﴾]*)﴾/g, '<span class="quran">﴿$1﴾</span>');
+  if (k === 'p') return `<p data-bi="${i}">${html}</p>`;
+  if (k === 'v') return `<p class="v" data-bi="${i}">${html}</p>`;
+  if (k === 'tbl') return `<div class="tbl" data-bi="${i}">${html}</div>`;
+  return `<div class="${cls}" data-bi="${i}">${html}</div>`;
+}
+
+function appendChunk() {
+  const art = $('#rd-article');
+  const end = Math.min(R.blocks.length, R.rendered + CHUNK);
+  const frag = document.createElement('div');
+  frag.innerHTML = R.blocks.slice(R.rendered, end).map((b, j) => blockHTML(b, R.rendered + j)).join('');
+  while (frag.firstChild) art.appendChild(frag.firstChild);
+  R.rendered = end;
+}
+
+$('#rd-scroll').addEventListener('scroll', () => {
+  const sc = $('#rd-scroll');
+  if (R.rendered < R.blocks.length && sc.scrollTop + sc.clientHeight > sc.scrollHeight - 900) appendChunk();
+  updateProgress();
+  savePos();
+}, { passive: true });
+
+function renderChapterNav() {
+  const nav = $('#rd-chnav');
+  const n = R.doc.chapters.length;
+  nav.innerHTML = `<button ${R.ch === 0 ? 'disabled' : ''} id="nav-prev">‹ الفصل السابق</button>
+    <button ${R.ch >= n - 1 ? 'disabled' : ''} id="nav-next">الفصل التالي ›</button>`;
+  const p = $('#nav-prev'), x = $('#nav-next');
+  if (p) p.onclick = () => goChapter(-1);
+  if (x) x.onclick = () => goChapter(1);
+}
+function goChapter(d) {
+  savePos(true);
+  R.ch = Math.max(0, Math.min(R.doc.chapters.length - 1, R.ch + d));
+  R.savedBi = null;
+  renderChapter();
+  $('#rd-scroll').scrollTop = 0;
+}
+
+function chapterFraction() {
+  const sc = $('#rd-scroll');
+  if (sc.scrollHeight <= sc.clientHeight + 4) return 1;
+  return Math.min(1, sc.scrollTop / (sc.scrollHeight - sc.clientHeight));
+}
+function overallFraction() {
+  const n = R.doc.chapters.length;
+  return Math.min(1, (R.ch + chapterFraction()) / n);
+}
+function updateProgress() {
+  const f = overallFraction();
+  $('#rd-progress i').style.width = (f * 100).toFixed(2) + '%';
+  $('#rd-pos').textContent = ar(Math.round(f * 100)) + '٪';
+}
+
+function currentBlock() {
+  const sc = $('#rd-scroll'), srect = sc.getBoundingClientRect();
+  const els = $$('#rd-article [data-bi]');
+  let bi = 0, delta = 0;
+  for (const el of els) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom > srect.top + 6) { bi = +el.dataset.bi; delta = r.top - srect.top - 6; break; }
+  }
+  return { bi, delta };
+}
+
+const savePos = debounce(async (immediate) => {
+  if (!R.doc || !R.id) return;
+  const { bi, delta } = currentBlock();
+  const frac = overallFraction();
+  S.pos[R.id] = { ch: R.ch, bi, delta: Math.round(delta), frac, chTitle: R.chTitle, at: Date.now() };
+  await DB.put('kv', S.pos, 'pos');
+  renderContinue();
+}, 500);
+
+window.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
+window.addEventListener('pagehide', () => savePos());
+
+/* --- أزرار القارئ --- */
+$('#rd-back').onclick = () => closeReader();
+$('#rd-prev').onclick = () => goChapter(-1);
+$('#rd-next').onclick = () => goChapter(1);
+$('#rd-toc').onclick = openToc;
+$('#rd-aa').onclick = openAa;
+$('#rd-pos').onclick = () => { savePos(); toast('حُفظ موضعك'); };
+
+/* --- الحواشي --- */
+$('#rd-article').addEventListener('click', e => {
+  const sup = e.target.closest('sup.fn');
+  if (!sup) return;
+  const n = sup.dataset.n;
+  const txt = R.fns[n];
+  openSheet('fn');
+  $('#fn-body').innerHTML = `<div class="fn-item"><b>${ar(n)}</b><span>${esc(txt || '—')}</span></div>`;
+});
+
+/* --- الفهرس --- */
+function openToc() {
+  const doc = R.doc;
+  openSheet('toc');
+  const rows = [];
+  doc.chapters.forEach((c, i) => {
+    rows.push(`<div class="toc-row ${i === R.ch ? 'lvl3' : ''}" data-ch="${i}"><span class="tr-n">${ar(i + 1)}</span><span class="tr-t">${esc(c.t || 'فصل')}</span>${i === R.ch ? '<span class="tr-cur">هنا</span>' : ''}</div>`);
+    if (i === R.ch) {
+      c.blocks.forEach((b, j) => {
+        if (b.k === 'h1' || b.k === 'h2') {
+          rows.push(`<div class="toc-row lvl3" data-ch="${i}" data-bi="${j}"><span class="tr-t">${esc(stripTags(b.t))}</span></div>`);
+        }
+      });
+    }
+  });
+  $('#toc-body').innerHTML = `<div class="toc-list">${rows.join('')}</div>`;
+  $$('#toc-body .toc-row').forEach(r => r.addEventListener('click', () => {
+    closeSheets();
+    const ch = +r.dataset.ch;
+    if (r.dataset.bi) {
+      if (ch === R.ch) {
+        const el = $(`#rd-article [data-bi="${r.dataset.bi}"]`);
+        if (el) { const sc = $('#rd-scroll'); sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 6; }
+      } else { savePos(); R.ch = ch; R.savedBi = +r.dataset.bi; renderChapter(); }
+    } else if (ch !== R.ch) { savePos(); R.ch = ch; R.savedBi = null; renderChapter(); $('#rd-scroll').scrollTop = 0; }
+  }));
+}
+
+/* --- إعدادات القراءة --- */
+function openAa() {
+  openSheet('aa');
+  const s = S.settings;
+  $('#aa-body').innerHTML = `
+    <div class="field"><label>حجم الخط</label>
+      <div class="set-row" style="border:0;padding:0">
+        <input type="range" id="aa-fs" min="16" max="32" step="1" value="${s.fs}" style="width:100%">
+      </div>
+      <div class="set-note" style="padding:6px 0 0">${ar(s.fs)} نقطة</div>
+    </div>
+    <div class="field"><label>تباعد الأسطر</label>
+      <div class="seg" id="aa-lh">
+        ${[[1.7, 'ضيق'], [1.95, 'متوسط'], [2.3, 'واسع']].map(([v, n]) => `<button data-lh="${v}" class="${Math.abs(s.lh - v) < .01 ? 'on' : ''}">${n}</button>`).join('')}
+      </div>
+    </div>
+    <div class="field"><label>الخط</label>
+      <div class="seg" id="aa-font">
+        <button data-font="amiri" class="${s.font === 'amiri' ? 'on' : ''}">أميري</button>
+        <button data-font="sans" class="${s.font === 'sans' ? 'on' : ''}">واضح</button>
+      </div>
+    </div>
+    <div class="field"><label>المظهر</label>
+      <div class="seg" id="aa-theme">
+        ${[['auto', 'تلقائي'], ['light', 'نهاري'], ['dark', 'ليلي']].map(([v, n]) => `<button data-theme="${v}" class="${s.theme === v ? 'on' : ''}">${n}</button>`).join('')}
+      </div>
+    </div>
+    <button class="btn wide" id="aa-mark">ضع علامة في موضعي</button>`;
+  $('#aa-fs').addEventListener('input', e => {
+    S.settings.fs = +e.target.value; saveSettings();
+    $('#aa-body .set-note').textContent = ar(S.settings.fs) + ' نقطة';
+  });
+  $$('#aa-lh button').forEach(b => b.onclick = () => { S.settings.lh = +b.dataset.lh; saveSettings(); openAa(); });
+  $$('#aa-font button').forEach(b => b.onclick = () => { S.settings.font = b.dataset.font; saveSettings(); openAa(); });
+  $$('#aa-theme button').forEach(b => b.onclick = () => { S.settings.theme = b.dataset.theme; saveSettings(); openAa(); });
+  $('#aa-mark').onclick = addBookmark;
+}
+
+async function addBookmark(note) {
+  const { bi } = currentBlock();
+  const blk = R.blocks[bi];
+  const m = {
+    id: 'm' + Date.now().toString(36),
+    bookId: R.id, ch: R.ch, bi,
+    chTitle: R.chTitle,
+    text: (stripTags(blk ? blk.t : '') || R.chTitle).slice(0, 160),
+    note: note || '',
+    at: Date.now(),
+  };
+  S.marks.push(m);
+  await DB.put('kv', S.marks, 'marks');
+  toast(note ? 'حُفظت الملاحظة' : 'وُضعت العلامة');
+}
+
+/* ------------------------- البحث ------------------------- */
+function openSearch(bookId) {
+  openSheet('search');
+  const scopeLabel = bookId ? (metaById(bookId)?.title || 'الكتاب') : 'كل الكتب';
+  $('#search-body').innerHTML = `
+    <div class="srch-input">
+      <input id="s-q" type="search" placeholder="اكتب كلمة أو عبارة" autofocus>
+    </div>
+    <div class="set-note" style="padding:0 0 10px">النطاق: ${esc(scopeLabel)}${bookId ? '' : ' — البحث في نصوص الكتب كلها'}</div>
+    <div id="s-res"></div>`;
+  const input = $('#s-q');
+  input.addEventListener('input', debounce(() => doSearch(bookId, input.value.trim()), 260));
+  input.focus();
+}
+
+async function doSearch(bookId, q) {
+  const box = $('#s-res');
+  if (!q || q.length < 2) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="set-note">جارٍ البحث…</div>';
+  const nq = normAr(q);
+  const out = [];
+  const ids = bookId ? [bookId] : allMeta().filter(m => m.type !== 'pdf').map(m => m.id);
+  for (const id of ids) {
+    const doc = await getDoc(id);
+    if (!doc) continue;
+    for (let ci = 0; ci < doc.chapters.length; ci++) {
+      const c = doc.chapters[ci];
+      for (let bi = 0; bi < c.blocks.length; bi++) {
+        const raw = stripTags(c.blocks[bi].t);
+        if (!normAr(raw).includes(nq)) continue;
+        out.push({ id, title: doc.title, ch: ci, bi, chTitle: c.t, text: raw });
+        if (out.length >= 80) break;
+      }
+      if (out.length >= 80) break;
+    }
+    if (out.length >= 80) break;
+  }
+  if (!out.length) { box.innerHTML = '<div class="set-note">لا نتائج.</div>'; return; }
+  box.innerHTML = out.map((r, i) => `<div class="res" data-i="${i}">
+      <div class="res-book">${esc(r.title)} · ${esc(r.chTitle || '')}</div>
+      <div class="res-txt">${highlight(r.text, q)}</div>
+    </div>`).join('');
+  $$('.res', box).forEach(el => el.addEventListener('click', () => {
+    const r = out[+el.dataset.i];
+    closeSheets();
+    openReader(r.id, r.ch, r.bi);
+  }));
+}
+function highlight(text, q) {
+  const i = normAr(text).indexOf(normAr(q));
+  const start = Math.max(0, i - 60);
+  let s = text.slice(start, start + 220);
+  const rel = i - start;
+  if (rel >= 0 && rel + q.length <= s.length) {
+    s = esc(s.slice(0, rel)) + '<mark>' + esc(s.slice(rel, rel + q.length)) + '</mark>' + esc(s.slice(rel + q.length));
+  } else s = esc(s);
+  return (start > 0 ? '…' : '') + s + '…';
+}
+
+/* ------------------------- الرفوف ------------------------- */
+function renderShelves() {
+  const wrap = $('#shelves-list');
+  const auto = [{ id: 'reading', name: 'أقرأه الآن', count: allMeta().filter(m => inShelf(m, 'reading')).length },
+  { id: 'new', name: 'لم يبدأ', count: allMeta().filter(m => inShelf(m, 'new')).length }];
+  const mine = S.shelves.map(s => ({ ...s, count: allMeta().filter(m => (S.assign[m.id] || []).includes(s.id)).length }));
+  wrap.innerHTML = [...auto, ...mine].map(s => `<div class="shelf-card" data-shelf="${esc(s.id)}">
+      <span class="sc-name">${esc(s.name)}</span>
+      <span class="sc-count">${ar(s.count)} كتابًا</span>
+      ${s.at ? `<button class="sc-del" data-del="${esc(s.id)}">حذف</button>` : ''}
+    </div>`).join('');
+  $$('.shelf-card', wrap).forEach(c => c.addEventListener('click', e => {
+    if (e.target.dataset.del) return;
+    S.filter = c.dataset.shelf; renderLibrary(); showView('library');
+  }));
+  $$('.sc-del', wrap).forEach(b => b.addEventListener('click', async e => {
+    e.stopPropagation();
+    if (!confirm('حذف الرف؟ الكتب تبقى في المكتبة.')) return;
+    S.shelves = S.shelves.filter(s => s.id !== b.dataset.del);
+    Object.keys(S.assign).forEach(k => { S.assign[k] = S.assign[k].filter(x => x !== b.dataset.del); });
+    await DB.put('kv', S.shelves, 'shelves'); await DB.put('kv', S.assign, 'assign');
+    if (S.filter === b.dataset.del) S.filter = 'all';
+    renderShelves(); renderLibrary(); toast('حُذف الرف');
+  }));
+}
+$('#shelf-new').onclick = async () => {
+  const name = prompt('اسم الرف الجديد');
+  if (!name || !name.trim()) return;
+  S.shelves.push({ id: 's' + Date.now().toString(36), name: name.trim(), at: Date.now() });
+  await DB.put('kv', S.shelves, 'shelves');
+  renderShelves(); renderChips(); toast('أُنشئ الرف');
+};
+
+/* ------------------------- إضافة كتاب ------------------------- */
+function openAdd() {
+  openSheet('add');
+  const shelfOpts = S.shelves.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+  $('#add-body').innerHTML = `
+    <div class="dropzone" id="dz">
+      <strong>اختر ملفًا من جهازك</strong>
+      النصوص: DOCX أو TXT أو MD — وملفات PDF
+      <div style="margin-top:10px"><input type="file" id="file-in" accept=".docx,.txt,.md,.pdf,application/pdf,text/plain" style="font-size:12px"></div>
+    </div>
+    <div id="add-form" hidden>
+      <div class="field"><label>اسم الكتاب</label><input type="text" id="add-title"></div>
+      <div class="field"><label>الرف</label>
+        <select id="add-shelf">
+          <option value="">بلا رف</option>
+          ${shelfOpts}
+          <option value="__new">رف جديد…</option>
+        </select>
+        <input type="text" id="add-shelf-new" placeholder="اسم الرف الجديد" hidden style="margin-top:8px">
+      </div>
+      <div class="field" id="add-note"></div>
+      <button class="btn primary wide" id="add-go">أضف إلى المكتبة</button>
+    </div>`;
+  let pending = null;
+  $('#add-shelf').addEventListener('change', e => {
+    $('#add-shelf-new').hidden = e.target.value !== '__new';
+  });
+  $('#file-in').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    pending = f;
+    $('#add-title').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    $('#add-form').hidden = false;
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    $('#add-note').innerHTML = `<div class="set-note">${ext === 'pdf'
+      ? 'ملف PDF سيُحفظ كما هو ويُفتح في عارض الجهاز.'
+      : 'سيُحوَّل النص إلى فصول وفقرات مع عناوينه.'} (${ar(Math.round(f.size / 1024))} ك.ب)</div>`;
+  });
+  $('#add-go').onclick = async () => {
+    if (!pending) return toast('اختر ملفًا أولًا');
+    const title = ($('#add-title').value || '').trim() || 'كتاب بلا عنوان';
+    let shelfId = $('#add-shelf').value;
+    if (shelfId === '__new') {
+      const nm = ($('#add-shelf-new').value || '').trim();
+      if (nm) {
+        const s = { id: 's' + Date.now().toString(36), name: nm, at: Date.now() };
+        S.shelves.push(s); await DB.put('kv', S.shelves, 'shelves');
+        shelfId = s.id;
+      } else shelfId = '';
+    }
+    const btn = $('#add-go');
+    btn.disabled = true; btn.textContent = 'جارٍ الإضافة…';
+    try {
+      await addBookFile(pending, title, shelfId);
+      closeSheets(); renderLibrary(); renderContinue();
+      toast('أُضيف الكتاب');
+    } catch (err) {
+      console.error(err);
+      toast('تعذّرت الإضافة: ' + (err.message || 'خطأ'));
+      btn.disabled = false; btn.textContent = 'أضف إلى المكتبة';
+    }
+  };
+}
+
+async function addBookFile(file, title, shelfId) {
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const id = 'u' + Date.now().toString(36);
+  if (ext === 'pdf') {
+    await DB.put('blobs', file, id);
+    const meta = { id, title, subtitle: '', author: '', role: '', year: '', series: null, order: 0, chapters: 0, type: 'pdf', source: 'upload', addedAt: Date.now() };
+    S.uploads.push(meta); await DB.put('kv', S.uploads, 'uploads');
+  } else {
+    let chapters;
+    if (ext === 'docx') chapters = await parseDocx(file);
+    else chapters = await parseText(file, title);
+    if (!chapters.length) throw new Error('لم يُقرأ نص');
+    const chars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
+    const doc = { id, title, subtitle: '', author: '', role: '', year: '', series: null, order: 0, chapters };
+    await DB.put('docs', doc);
+    const meta = { id, title, subtitle: '', author: '', role: '', year: '', series: null, order: 0, chapters: chapters.length, chars, type: 'text', source: 'upload', addedAt: Date.now() };
+    S.uploads.push(meta); await DB.put('kv', S.uploads, 'uploads');
+  }
+  if (shelfId) { S.assign[id] = [...(S.assign[id] || []), shelfId]; await DB.put('kv', S.assign, 'assign'); }
+}
+
+async function parseText(file, title) {
+  const buf = await file.arrayBuffer();
+  let text = '';
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch (e) { text = new TextDecoder('windows-1256').decode(buf); }
+  const lines = text.replace(/\r/g, '').split('\n');
+  const chapters = []; let cur = { t: title, blocks: [] };
+  let para = [];
+  const flush = () => {
+    if (para.length) { cur.blocks.push({ k: 'p', t: esc(para.join(' ').trim()) }); para = []; }
+  };
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) { flush(); continue; }
+    const h = t.match(/^(#{1,3})\s+(.*)$/);
+    if (h) {
+      flush();
+      if (cur.blocks.length) chapters.push(cur);
+      cur = { t: h[2].trim(), blocks: [] };
+      continue;
+    }
+    para.push(t);
+  }
+  flush();
+  if (cur.blocks.length || !chapters.length) chapters.push(cur);
+  return chapters.filter(c => c.blocks.length || c.t);
+}
+
+/* --- قراءة DOCX في المتصفح --- */
+async function parseDocx(file) {
+  const buf = await file.arrayBuffer();
+  const zip = readZipDirectory(buf);
+  const xmlBytes = await readZipEntry(zip, 'word/document.xml');
+  if (!xmlBytes) throw new Error('ملف DOCX غير صالح');
+  const xml = new TextDecoder('utf-8').decode(xmlBytes);
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const ps = Array.from(doc.getElementsByTagNameNS(W, 'p'));
+  const blocks = [];
+  for (const p of ps) {
+    const text = Array.from(p.getElementsByTagNameNS(W, 't')).map(t => t.textContent).join('').replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const st = p.getElementsByTagNameNS(W, 'pStyle')[0];
+    const jc = p.getElementsByTagNameNS(W, 'jc')[0];
+    let lvl = null;
+    if (st) { const v = st.getAttributeNS(W, 'val'); if (/^[1-6]$/.test(v)) lvl = +v; if (/^(1[0-9]|2[0-9]|3[0-9]|40)$/.test(v)) continue; }
+    blocks.push({ t: text, lvl, jc: jc ? jc.getAttributeNS(W, 'val') : null });
+  }
+  if (!blocks.length) return [];
+  const styled = blocks.filter(b => b.lvl);
+  if (styled.length < 3) {
+    blocks.forEach(b => {
+      const words = b.t.split(/\s+/).length;
+      if (b.jc === 'center' && b.t.length >= 3 && b.t.length <= 70 && words <= 9 && !/[.،؛:]$/.test(b.t)) b.lvl = 2;
+    });
+  }
+  const heads = blocks.filter(b => b.lvl);
+  if (!heads.length) return [{ t: file.name.replace(/\.[^.]+$/, ''), blocks: blocks.map(b => ({ k: b.jc === 'center' ? 'v' : 'p', t: esc(b.t) })) }];
+  const top = Math.min(...heads.map(b => b.lvl));
+  const firstHead = blocks.findIndex(b => b.lvl);
+  const body = blocks.slice(firstHead);
+  const chapters = []; let cur = null;
+  for (const b of body) {
+    if (b.lvl === top) { cur = { t: b.t, blocks: [], fns: {} }; chapters.push(cur); continue; }
+    if (!cur) { cur = { t: '', blocks: [], fns: {} }; chapters.push(cur); }
+    const k = b.lvl ? 'h' + Math.min(b.lvl - top, 4) : (b.jc === 'center' ? 'v' : 'p');
+    cur.blocks.push({ k, t: esc(b.t) });
+  }
+  return chapters.filter(c => c.blocks.length);
+}
+
+function readZipDirectory(buf) {
+  const dv = new DataView(buf);
+  let eocd = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('ملف غير صالح');
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const entries = new Map();
+  for (let i = 0; i < count; i++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true);
+    const elen = dv.getUint16(p + 30, true);
+    const clen = dv.getUint16(p + 32, true);
+    const lho = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nlen));
+    entries.set(name, { method, csize, lho });
+    p += 46 + nlen + elen + clen;
+  }
+  return { buf, dv, entries };
+}
+async function readZipEntry(zip, name) {
+  const e = zip.entries.get(name);
+  if (!e) return null;
+  const dv = zip.dv, p = e.lho;
+  const nlen = dv.getUint16(p + 26, true), elen = dv.getUint16(p + 28, true);
+  const start = p + 30 + nlen + elen;
+  const data = new Uint8Array(zip.buf, start, e.csize);
+  if (e.method === 0) return data;
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([data]).stream().pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+$('#tab-add').onclick = openAdd;
+
+/* ------------------------- الإعدادات ------------------------- */
+function renderSettings() {
+  const s = S.settings;
+  const total = allMeta().length;
+  $('#settings-body').innerHTML = `
+    <div class="set-group">
+      <div class="set-row"><div class="sr-label">حجم الخط في القراءة<span class="sr-hint">${ar(s.fs)} نقطة</span></div>
+        <input type="range" id="st-fs" min="16" max="32" step="1" value="${s.fs}"></div>
+      <div class="set-row"><div class="sr-label">المظهر</div>
+        <div class="seg" id="st-theme">${[['auto', 'تلقائي'], ['light', 'نهاري'], ['dark', 'ليلي']].map(([v, n]) => `<button data-theme="${v}" class="${s.theme === v ? 'on' : ''}">${n}</button>`).join('')}</div></div>
+      <div class="set-row"><div class="sr-label">الخط</div>
+        <div class="seg" id="st-font"><button data-font="amiri" class="${s.font === 'amiri' ? 'on' : ''}">أميري</button><button data-font="sans" class="${s.font === 'sans' ? 'on' : ''}">واضح</button></div></div>
+    </div>
+    <div class="set-group">
+      <div class="set-row"><div class="sr-label">كتب المكتبة<span class="sr-hint">${ar(total)} كتابًا · ${ar(S.marks.length)} علامة</span></div></div>
+      <div class="set-row"><div class="sr-label">تحديث التطبيق<span class="sr-hint">يعمل دون اتصال بعد أول فتح</span></div>
+        <button class="icon-btn" id="st-update">تحديث</button></div>
+    </div>
+    <div class="set-group">
+      <div class="set-note">
+        «اقرأ» تطبيق قراءة شخصي: كتبك تُحفظ على جهازك، وموضع القراءة والعلامات والملاحظات كذلك.
+        لا حساب ولا اشتراك. يُثبَّت على الشاشة الرئيسية من قائمة المتصفح: «إضافة إلى الشاشة الرئيسية».
+      </div>
+    </div>`;
+  $('#st-fs').addEventListener('input', e => { S.settings.fs = +e.target.value; saveSettings(); $('#st-fs').previousElementSibling.querySelector('.sr-hint').textContent = ar(S.settings.fs) + ' نقطة'; });
+  $$('#st-theme button').forEach(b => b.onclick = () => { S.settings.theme = b.dataset.theme; saveSettings(); renderSettings(); });
+  $$('#st-font button').forEach(b => b.onclick = () => { S.settings.font = b.dataset.font; saveSettings(); renderSettings(); });
+  $('#st-update').onclick = async () => {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.update()));
+      toast('جارٍ التحديث…');
+      setTimeout(() => location.reload(), 900);
+    } else location.reload();
+  };
+}
+
+/* ------------------------- بدء التشغيل ------------------------- */
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if (S.settings.theme === 'auto') applySettings();
+});
+
+loadLibrary().then(() => {
+  showView('library', false);
+  history.replaceState({ view: 'library' }, '');
+});
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
