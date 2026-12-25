@@ -365,3 +365,11 @@ input[type=range]{width:130px;accent-color:var(--accent)}
   .grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
   .view{padding-bottom:90px}
 }
+
+/* غلاف مصغّر في بطاقة المتابعة */
+.cont-cover .cover{padding:0;aspect-ratio:auto;height:100%}
+.cont-cover .cover .cv-title,
+.cont-cover .cover .cv-sub,
+.cont-cover .cover .cv-series,
+.cont-cover .cover .cv-rule{display:none}
+.cont-cover .cover::after{inset:5px}
