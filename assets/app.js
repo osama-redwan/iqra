@@ -264,11 +264,11 @@ $('#btn-search-all').addEventListener('click', () => openSearch(null));
 
 /* ------------------------- صفحة الكتاب ------------------------- */
 let currentBookId = null;
-async function openBook(id) {
+async function openBook(id, push = true) {
   const meta = metaById(id);
   if (!meta) return;
   currentBookId = id;
-  showView('book');
+  showView('book', push);
   $('#book-head-title').textContent = meta.title;
 
   const p = S.pos[id];
@@ -326,7 +326,7 @@ function renderMarks(id) {
   const wrap = $('#book-marks-wrap');
   if (!wrap) return;
   const list = S.marks.filter(m => m.bookId === id).sort((a, b) => b.at - a.at);
-  if (!list.length) { wrap.innerHTML = '<div class="set-note">لا علامات بعد. أثناء القراءة اضغط «خيارات» ثم «ضع علامة».</div>'; return; }
+  if (!list.length) { wrap.innerHTML = '<div class="set-note">لا علامات بعد. أثناء القراءة اضغط «Aa» ثم «ضع علامة في موضعي» أو «أضف ملاحظة».</div>'; return; }
   wrap.innerHTML = `<div class="toc-list">${list.map(m => `
     <div class="mark-row" data-mark="${esc(m.id)}">
       <div class="mr-txt">${m.note ? '<b>ملاحظة:</b> ' + esc(m.note) : esc(m.text || '')}
@@ -415,11 +415,11 @@ async function openReader(id, ch = 0, bi = null, delta = 0) {
   renderChapter();
 }
 
-function closeReader() {
-  savePos(true);
+async function closeReader() {
+  await savePosNow();
   $('#view-reader').hidden = true;
   R.doc = null;
-  if (currentBookId) openBook(currentBookId); else showView('library', false);
+  if (currentBookId) openBook(currentBookId, false); else showView('library', false);
 }
 
 function renderChapter() {
@@ -520,14 +520,21 @@ function currentBlock() {
   return { bi, delta };
 }
 
-const savePos = debounce(async (immediate) => {
+async function savePosNow() {
   if (!R.doc || !R.id) return;
   const { bi, delta } = currentBlock();
   const frac = overallFraction();
   S.pos[R.id] = { ch: R.ch, bi, delta: Math.round(delta), frac, chTitle: R.chTitle, at: Date.now() };
   await DB.put('kv', S.pos, 'pos');
   renderContinue();
-}, 500);
+}
+const savePos = debounce(savePosNow, 500);
+
+function resume(id) {
+  const p = S.pos[id];
+  if (p) openReader(id, p.ch, p.bi, p.delta);
+  else openReader(id, 0);
+}
 
 window.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
 window.addEventListener('pagehide', () => savePos());
@@ -605,7 +612,12 @@ function openAa() {
         ${[['auto', 'تلقائي'], ['light', 'نهاري'], ['dark', 'ليلي']].map(([v, n]) => `<button data-theme="${v}" class="${s.theme === v ? 'on' : ''}">${n}</button>`).join('')}
       </div>
     </div>
-    <button class="btn wide" id="aa-mark">ضع علامة في موضعي</button>`;
+    <button class="btn wide" id="aa-mark">ضع علامة في موضعي</button>
+    <div style="height:12px"></div>
+    <div class="field"><label>ملاحظة على هذا الموضع</label>
+      <input type="text" id="aa-note" placeholder="اكتب ملاحظتك هنا">
+    </div>
+    <button class="btn primary wide" id="aa-note-save">أضف الملاحظة</button>`;
   $('#aa-fs').addEventListener('input', e => {
     S.settings.fs = +e.target.value; saveSettings();
     $('#aa-body .set-note').textContent = ar(S.settings.fs) + ' نقطة';
@@ -613,7 +625,13 @@ function openAa() {
   $$('#aa-lh button').forEach(b => b.onclick = () => { S.settings.lh = +b.dataset.lh; saveSettings(); openAa(); });
   $$('#aa-font button').forEach(b => b.onclick = () => { S.settings.font = b.dataset.font; saveSettings(); openAa(); });
   $$('#aa-theme button').forEach(b => b.onclick = () => { S.settings.theme = b.dataset.theme; saveSettings(); openAa(); });
-  $('#aa-mark').onclick = addBookmark;
+  $('#aa-mark').onclick = () => addBookmark('');
+  $('#aa-note-save').onclick = () => {
+    const v = ($('#aa-note').value || '').trim();
+    if (!v) return toast('اكتب الملاحظة أولًا');
+    addBookmark(v);
+    $('#aa-note').value = '';
+  };
 }
 
 async function addBookmark(note) {
