@@ -440,7 +440,7 @@ function renderChapter() {
     const sc = $('#rd-scroll');
     if (el) {
       const r = el.getBoundingClientRect(), srect = sc.getBoundingClientRect();
-      sc.scrollTop = sc.scrollTop + (r.top - srect.top) - 6 + (R.savedDelta || 0);
+      sc.scrollTop = Math.max(0, (r.top - srect.top) - 6 - (R.savedDelta || 0));
     } else sc.scrollTop = 0;
     R.savedBi = null;
   } else {
