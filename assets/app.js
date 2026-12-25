@@ -593,9 +593,18 @@ function groupPdfLines(items) {
     line.parts.push({ x, s: it.str });
   }
   lines.sort((a, b) => b.y - a.y);
+  const DIAC = /^[\u064b-\u0652\u0670\u06d6-\u06ed\u0640\s]*$/;
   return lines.map(l => {
     l.parts.sort((a, b) => b.x - a.x);          // من اليمين إلى اليسار
-    return l.parts.map(p => p.s).join('').replace(/\s+/g, ' ').trim();
+    let out = '';
+    for (const p of l.parts) {
+      const s = p.s;
+      if (!s) continue;
+      if (!out) { out = s; continue; }
+      const joinNoSpace = DIAC.test(s) || DIAC.test(out.slice(-2)) || /[\u064b-\u0652]$/.test(out);
+      out += (joinNoSpace ? '' : ' ') + s;
+    }
+    return out.replace(/\s+/g, ' ').trim();
   }).filter(Boolean);
 }
 
