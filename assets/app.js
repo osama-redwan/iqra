@@ -681,7 +681,17 @@ document.addEventListener('selectionchange', () => {
   if (!art.contains(range.commonAncestorContainer)) return hideSelMenu();
   const node = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
   const blk = node && node.closest ? node.closest('[data-bi]') : null;
-  selInfo = { text, bi: blk ? +blk.dataset.bi : null, ch: R.ch };
+  let start = null, end = null;
+  if (blk) {
+    try {
+      const pre = document.createRange();
+      pre.selectNodeContents(blk);
+      pre.setEnd(range.startContainer, range.startOffset);
+      start = pre.toString().length;
+      end = start + range.toString().length;
+    } catch (e) { start = end = null; }
+  }
+  selInfo = { text, bi: blk ? +blk.dataset.bi : null, ch: R.ch, start, end };
   const rect = range.getBoundingClientRect();
   if (!rect || (!rect.width && !rect.height)) return hideSelMenu();
   selMenu.hidden = false;
@@ -705,7 +715,7 @@ $$('#sel-menu button').forEach(b => b.addEventListener('click', async () => {
     return;
   }
   if (act === 'hl') {
-    S.highlights.push({ id: 'h' + Date.now().toString(36), bookId: R.id, ch, bi, text, at: Date.now() });
+    S.highlights.push({ id: 'h' + Date.now().toString(36), bookId: R.id, ch, bi, text, start: selInfo.start, end: selInfo.end, at: Date.now() });
     await DB.put('kv', S.highlights, 'highlights');
     applyHighlights();
     toast('تم التمييز');
@@ -714,18 +724,41 @@ $$('#sel-menu button').forEach(b => b.addEventListener('click', async () => {
   if (act === 'note') { showNoteSheet(text, bi, ch); }
 }));
 
+function wrapRange(el, start, end) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+  const nodes = [];
+  let pos = 0;
+  while (walker.nextNode()) { nodes.push(walker.currentNode); pos += walker.currentNode.nodeValue.length; }
+  if (start >= pos) return;
+  let acc = 0;
+  for (const node of nodes.slice()) {
+    const len = node.nodeValue.length;
+    const nStart = acc, nEnd = acc + len;
+    acc = nEnd;
+    if (nEnd <= start || nStart >= end) continue;
+    const s0 = Math.max(0, start - nStart);
+    const e0 = Math.min(len, end - nStart);
+    let target = node;
+    if (e0 < target.nodeValue.length) target.splitText(e0);
+    if (s0 > 0) target = target.splitText(s0);
+    const m = document.createElement('mark');
+    m.className = 'hl';
+    target.parentNode.replaceChild(m, target);
+    m.appendChild(target);
+  }
+}
+
 function applyHighlights() {
   if (!R.doc) return;
-  const list = S.highlights.filter(h => h.bookId === R.id && h.ch === R.ch && h.bi != null);
+  const list = S.highlights.filter(h => h.bookId === R.id && h.ch === R.ch && h.bi != null && h.start != null && h.end != null);
   if (!list.length) return;
   $$('#rd-article [data-bi]').forEach(el => {
+    if (el.dataset.hlDone === '1') return;
     const bi = +el.dataset.bi;
-    list.filter(h => h.bi === bi).forEach(h => {
-      const needle = esc(h.text);
-      if (!needle) return;
-      if (el.innerHTML.includes('<mark class="hl">' + needle)) return;
-      if (el.innerHTML.includes(needle)) el.innerHTML = el.innerHTML.replace(needle, '<mark class="hl">' + needle + '</mark>');
-    });
+    const mine = list.filter(h => h.bi === bi).sort((a, b) => b.start - a.start);
+    if (!mine.length) return;
+    mine.forEach(h => { try { wrapRange(el, h.start, h.end); } catch (e) {} });
+    el.dataset.hlDone = '1';
   });
 }
 
