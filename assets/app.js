@@ -667,6 +667,14 @@ async function openPdfAsText(id, page) {
     chapters = pdfPagesToChapters(pages);
     DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.' + id);
   }
+  const totalChars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
+  if (totalChars < 200) {
+    R.doc.mode = 'image';
+    R.ch = Math.max(0, Math.min(S.pos[id]?.ch || 0, pdf.numPages - 1));
+    const ib2 = $('#rd-img'); if (ib2) ib2.textContent = 'النص';
+    await renderPdfPage();
+    return;
+  }
   R.doc.chapters = chapters;
   const saved = S.pos[id]?.ch || 0;
   R.ch = Math.max(0, Math.min(page != null ? page : saved, chapters.length - 1));
