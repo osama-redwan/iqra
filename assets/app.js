@@ -387,7 +387,7 @@ async function openBook(id, push = true) {
   if (meta.type === 'pdf') {
     $('#book-toc-wrap').innerHTML = `<div class="set-note">هذا الكتاب ملف PDF محفوظ في التطبيق. يفتح في عارض الجهاز.</div>`;
     $('#btn-read').textContent = p ? 'أكمل القراءة' : 'اقرأ الآن';
-    $('#btn-read').addEventListener('click', () => openPdfReader(id));
+    $('#btn-read').addEventListener('click', () => openPdfAsText(id));
     const ext = $('#btn-pdf-ext');
     if (ext) ext.addEventListener('click', () => openPdf(id));
   } else {
@@ -582,6 +582,89 @@ async function openPdfReader(id, page) {
   await renderPdfPage();
 }
 
+function groupPdfLines(items) {
+  const lines = [];
+  for (const it of items) {
+    if (!it.str) continue;
+    const y = it.transform ? it.transform[5] : 0;
+    const x = it.transform ? it.transform[4] : 0;
+    let line = lines.find(l => Math.abs(l.y - y) < 3.2);
+    if (!line) { line = { y, parts: [] }; lines.push(line); }
+    line.parts.push({ x, s: it.str });
+  }
+  lines.sort((a, b) => b.y - a.y);
+  return lines.map(l => {
+    l.parts.sort((a, b) => b.x - a.x);          // من اليمين إلى اليسار
+    return l.parts.map(p => p.s).join('').replace(/\s+/g, ' ').trim();
+  }).filter(Boolean);
+}
+
+async function extractPdfText(pdf, onProgress) {
+  const pages = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    let items = [];
+    try { items = (await page.getTextContent()).items || []; } catch (e) { items = []; }
+    pages.push(groupPdfLines(items));
+    if (onProgress && i % 5 === 0) onProgress(i, pdf.numPages);
+    page.cleanup && page.cleanup();
+  }
+  return pages;
+}
+
+function pdfPagesToChapters(pages) {
+  const AR_END = /[.:!?؟।»]$/;
+  return pages.map((lines, idx) => {
+    const blocks = [];
+    let buf = '';
+    for (const ln of lines) {
+      buf = buf ? buf + ' ' + ln : ln;
+      if (AR_END.test(ln) || buf.length > 420) { blocks.push({ k: 'p', t: esc(buf) }); buf = ''; }
+    }
+    if (buf.trim()) blocks.push({ k: 'p', t: esc(buf) });
+    return { t: 'صفحة ' + (idx + 1), blocks, fns: {} };
+  });
+}
+
+async function openPdfAsText(id, page) {
+  const meta = metaById(id);
+  const blob = await DB.get('blobs', id);
+  if (!blob) return toast('الملف غير موجود');
+  let pdfjs;
+  try { pdfjs = await loadPdfjs(); } catch (e) { return toast('تعذّر تحميل قارئ PDF'); }
+  const data = new Uint8Array(await blob.arrayBuffer());
+  let pdf;
+  try { pdf = await pdfjs.getDocument({ data }).promise; }
+  catch (e) { return toast('تعذّرت قراءة الملف'); }
+
+  R.id = id;
+  R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title, mode: 'text' };
+  const imgBtn = $('#rd-img');
+  if (imgBtn) { imgBtn.hidden = false; imgBtn.textContent = 'الصورة'; }
+  $('#view-reader').hidden = false;
+  $('#rd-book').textContent = meta.title;
+  $('#rd-article').classList.remove('pdf-mode');
+  $('#rd-article').innerHTML = '<div class="set-note" style="padding:24px 8px;text-align:center">جارٍ تجهيز نص الكتاب…</div>';
+  markTheme();
+  startReading();
+  history.pushState({ reader: true }, '');
+
+  const cached = await DB.get('kv', 'pdftext.' + id);
+  let chapters;
+  if (cached && cached.pages === pdf.numPages) {
+    chapters = cached.chapters;
+  } else {
+    const pages = await extractPdfText(pdf);
+    chapters = pdfPagesToChapters(pages);
+    DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.' + id);
+  }
+  R.doc.chapters = chapters;
+  const saved = S.pos[id]?.ch || 0;
+  R.ch = Math.max(0, Math.min(page != null ? page : saved, chapters.length - 1));
+  R.savedBi = null;
+  renderChapter();
+}
+
 async function renderPdfPage() {
   const art = $('#rd-article');
   art.innerHTML = '';
@@ -626,7 +709,7 @@ const CHUNK = 220;
 async function openReader(id, ch = 0, bi = null, delta = 0) {
   const meta = metaById(id);
   if (!meta) return;
-  if (meta.type === 'pdf') return openPdfReader(id, ch);
+  if (meta.type === 'pdf') return openPdfAsText(id, ch);
   const doc = await getDoc(id);
   if (!doc) return toast('تعذّر تحميل الكتاب');
   R.doc = doc; R.id = id; R.ch = Math.max(0, Math.min(ch, doc.chapters.length - 1));
@@ -643,6 +726,7 @@ async function closeReader() {
   await savePosNow();
   $('#view-reader').hidden = true;
   $('#rd-article').classList.remove('pdf-mode');
+  const ib = $('#rd-img'); if (ib) ib.hidden = true;
   R.doc = null;
   if (currentBookId) openBook(currentBookId, false); else showView('library', false);
 }
@@ -706,7 +790,7 @@ $('#rd-scroll').addEventListener('scroll', () => {
 
 function renderChapterNav() {
   const nav = $('#rd-chnav');
-  if (R.doc && R.doc.isPdf) {
+  if (pdfImageMode()) {
     nav.innerHTML = `<button ${R.ch === 0 ? 'disabled' : ''} id="nav-prev">‹ الصفحة السابقة</button>
       <button ${R.ch >= R.doc.pages - 1 ? 'disabled' : ''} id="nav-next">الصفحة التالية ›</button>`;
     const p1 = $('#nav-prev'), x1 = $('#nav-next');
@@ -722,7 +806,7 @@ function renderChapterNav() {
   if (x) x.onclick = () => goChapter(1);
 }
 function goChapter(d) {
-  if (R.doc && R.doc.isPdf) {
+  if (pdfImageMode()) {
     R.ch = Math.max(0, Math.min(R.doc.pages - 1, R.ch + d));
     renderPdfPage();
     savePosNow();
@@ -743,7 +827,7 @@ function chapterFraction() {
 }
 function overallFraction() {
   if (!R.doc) return 0;
-  if (R.doc.isPdf) return Math.min(1, (R.ch + 1) / R.doc.pages);
+  if (R.doc.isPdf && R.doc.mode === 'image') return Math.min(1, (R.ch + 1) / R.doc.pages);
   const n = R.doc.chapters.length;
   return Math.min(1, (R.ch + chapterFraction()) / n);
 }
@@ -755,7 +839,7 @@ function updateProgress() {
   $('#rd-pct').textContent = pct;
   const sl = $('#rd-slider');
   if (sl && document.activeElement !== sl) {
-    sl.value = R.doc.isPdf
+    sl.value = (R.doc.isPdf && R.doc.mode === 'image')
       ? String(Math.round((R.ch / Math.max(1, R.doc.pages - 1)) * 1000))
       : String(Math.round(chapterFraction() * 1000));
   }
@@ -794,7 +878,7 @@ function mergeLocalPositions() {
 
 async function savePosNow() {
   if (!R.doc || !R.id) return;
-  if (R.doc.isPdf) {
+  if (R.doc.isPdf && R.doc.mode === 'image') {
     const obj = { ch: R.ch, bi: 0, delta: 0, frac: (R.ch + 1) / R.doc.pages, chTitle: 'صفحة ' + (R.ch + 1), at: Date.now() };
     S.pos[R.id] = obj;
     persistPosSync(R.id, obj);
@@ -821,7 +905,7 @@ function resume(id) {
 function savePosSyncOnly() {
   if (!R.doc || !R.id) return;
   let obj;
-  if (R.doc.isPdf) {
+  if (R.doc.isPdf && R.doc.mode === 'image') {
     obj = { ch: R.ch, bi: 0, delta: 0, frac: (R.ch + 1) / R.doc.pages, chTitle: 'صفحة ' + (R.ch + 1), at: Date.now() };
   } else {
     const { bi, delta } = currentBlock();
@@ -840,11 +924,12 @@ $('#rd-back').onclick = () => closeReader();
 $('#rd-toc').onclick = openToc;
 $('#rd-toc2').onclick = openToc;
 $('#rd-aa').onclick = openAa;
-$('#rd-mark').onclick = () => { if (R.doc && R.doc.isPdf) return toast('العلامات للكتب النصية'); addBookmark(''); };
+$('#rd-mark').onclick = () => { if (pdfImageMode()) return toast('العلامات متاحة في وضع النص'); addBookmark(''); };
+$('#rd-img').onclick = () => togglePdfMode();
 $('#rd-minus').onclick = () => stepFont(-1);
 $('#rd-plus').onclick = () => stepFont(1);
 $('#rd-slider').addEventListener('input', e => {
-  if (R.doc && R.doc.isPdf) {
+  if (pdfImageMode()) {
     const pg = Math.round((+e.target.value / 1000) * Math.max(1, R.doc.pages - 1));
     if (pg !== R.ch) { R.ch = pg; renderPdfPage(); savePosNow(); }
     return;
@@ -996,6 +1081,22 @@ function showNoteSheet(text, bi, ch) {
     closeSheets();
     toast('حُفظت الملاحظة');
   };
+}
+
+function pdfImageMode() { return !!(R.doc && R.doc.isPdf && R.doc.mode === 'image'); }
+
+async function togglePdfMode() {
+  if (!R.doc || !R.doc.isPdf) return;
+  if (R.doc.mode === 'image') {
+    R.doc.mode = 'text';
+    $('#rd-article').classList.remove('pdf-mode');
+    $('#rd-img').textContent = 'الصورة';
+    renderChapter();
+  } else {
+    R.doc.mode = 'image';
+    $('#rd-img').textContent = 'النص';
+    await renderPdfPage();
+  }
 }
 
 /* --- الفهرس --- */
