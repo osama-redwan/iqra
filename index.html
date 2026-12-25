@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="اقرأ">
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
 <link rel="icon" href="./icons/icon-192.png">
-<link rel="stylesheet" href="./assets/app.css?v=6">
+<link rel="stylesheet" href="./assets/app.css?v=7">
 </head>
 <body>
 <div id="app">
@@ -21,8 +21,8 @@
   <section id="view-library" class="view">
     <header class="topbar">
       <div class="brand">
+        <p class="greet-hi">أهلًا يا دكتور</p>
         <h1>اقرأ</h1>
-        <p class="brand-sub">مكتبتك الشخصية</p>
       </div>
       <button class="icon-btn" id="btn-search-all" aria-label="بحث في الكتب">بحث</button>
     </header>
@@ -32,6 +32,14 @@
     </div>
 
     <div id="continue-card"></div>
+    <div class="stats" id="stats-row"></div>
+
+    <div class="seg tabs-seg" id="status-tabs">
+      <button data-status="reading" class="on">قيد القراءة</button>
+      <button data-status="all">الكل</button>
+      <button data-status="done">المكتملة</button>
+      <button data-status="saved">المحفوظة</button>
+    </div>
 
     <div class="chips" id="shelf-chips"></div>
 
@@ -70,10 +78,24 @@
       <div class="chapter-nav" id="rd-chnav"></div>
     </main>
     <footer class="reader-foot">
-      <button id="rd-prev">السابق</button>
-      <button id="rd-pos" class="rd-pos">٠٪</button>
-      <button id="rd-next">التالي</button>
-      <button id="rd-aa" class="rd-aa" aria-label="إعدادات القراءة">Aa</button>
+      <div class="rd-slider-row">
+        <span id="rd-pct">٠٪</span>
+        <input type="range" id="rd-slider" min="0" max="1000" value="0" aria-label="موضع القراءة">
+      </div>
+      <div class="rd-tools">
+        <div class="seg rd-themes" id="rd-themes">
+          <button data-theme="light" aria-label="نهاري">☀</button>
+          <button data-theme="dark" aria-label="ليلي">☾</button>
+          <button data-theme="auto" aria-label="تلقائي">◐</button>
+        </div>
+        <div class="aa-step">
+          <button id="rd-minus" aria-label="تصغير الخط">−</button>
+          <button id="rd-aa" class="rd-aa">Aa</button>
+          <button id="rd-plus" aria-label="تكبير الخط">+</button>
+        </div>
+        <button id="rd-mark" class="icon-btn" aria-label="علامة">علامة</button>
+        <button id="rd-toc2" class="icon-btn" aria-label="الفهرس">الفهرس</button>
+      </div>
     </footer>
   </section>
 
@@ -137,8 +159,15 @@
     <div class="sheet-body" id="menu-body"></div>
   </div>
 
+  <div class="sel-menu" id="sel-menu" hidden>
+    <button data-sel="copy">نسخ</button>
+    <button data-sel="hl">تمييز</button>
+    <button data-sel="note">ملاحظة</button>
+    <button data-sel="share">مشاركة</button>
+  </div>
+
   <div class="toast" id="toast" hidden></div>
 </div>
-<script src="./assets/app.js?v=6"></script>
+<script src="./assets/app.js?v=7"></script>
 </body>
 </html>

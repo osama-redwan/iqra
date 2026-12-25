@@ -373,3 +373,59 @@ input[type=range]{width:130px;accent-color:var(--accent)}
 .cont-cover .cover .cv-series,
 .cont-cover .cover .cv-rule{display:none}
 .cont-cover .cover::after{inset:5px}
+
+/* ===== تحية وإحصاءات ===== */
+.greet-hi{font-size:12.5px;color:var(--muted);margin-bottom:2px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:6px 16px 12px}
+.stat{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:11px 8px;text-align:center;box-shadow:var(--shadow)}
+.stat b{display:block;font-size:19px;font-family:var(--serif);color:var(--accent)}
+.stat span{font-size:11px;color:var(--muted)}
+.tabs-seg{margin:0 16px 8px;display:flex;gap:4px;background:var(--surface-2);padding:4px;border-radius:12px}
+.tabs-seg button{flex:1;padding:9px 4px;border-radius:9px;font-size:12.5px;color:var(--muted)}
+.tabs-seg button.on{background:var(--surface);color:var(--accent);font-weight:700;box-shadow:var(--shadow)}
+
+/* ===== بطاقة تابع القراءة الكبيرة ===== */
+.cont2{display:flex;gap:12px;align-items:center;padding:14px;border-radius:var(--radius);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);cursor:pointer}
+.cont2 .c2-cover{width:62px;height:88px;flex:none;border-radius:9px;overflow:hidden}
+.cont2 .c2-body{flex:1;min-width:0}
+.cont2 .c2-kicker{font-size:11px;color:var(--accent);font-weight:600;margin-bottom:3px}
+.cont2 .c2-title{font-family:var(--serif);font-size:19px;font-weight:700;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cont2 .c2-ch{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.cont2 .c2-meta{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:6px}
+.cont2 .c2-go{flex:none;font-size:12.5px;padding:10px 13px;border-radius:999px;background:var(--accent);color:#fff}
+
+/* ===== شارات البطاقة ===== */
+.bc-badge2{position:absolute;top:8px;inset-inline-end:8px;font-size:10px;padding:3px 7px;border-radius:999px;background:rgba(255,255,255,.9);color:#0d5c4a;font-weight:700}
+.bookcard .bc-pct{font-size:11px;color:var(--accent);font-weight:600}
+
+/* ===== شريط القارئ الجديد ===== */
+.reader-foot{display:block;padding:6px 10px calc(8px + env(safe-area-inset-bottom))}
+.rd-slider-row{display:flex;align-items:center;gap:10px;padding:4px 4px 6px}
+.rd-slider-row span{font-size:11.5px;color:var(--muted);min-width:34px;text-align:center}
+.rd-slider-row input[type=range]{flex:1;accent-color:var(--accent);height:22px}
+.rd-tools{display:flex;align-items:center;gap:8px}
+.rd-themes{flex:none}
+.rd-themes button{padding:6px 9px;font-size:14px;line-height:1}
+.aa-step{display:flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.aa-step button{padding:7px 11px;font-size:14px;color:var(--accent)}
+.aa-step .rd-aa{font-family:var(--serif);font-size:15px;font-weight:700;padding:7px 9px}
+.rd-tools .icon-btn{font-size:12px;padding:8px 10px}
+.rd-tools .icon-btn:last-child{margin-inline-start:auto}
+
+/* ===== قائمة التحديد ===== */
+.sel-menu{position:fixed;z-index:90;display:flex;gap:2px;background:var(--ink);border-radius:12px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+.sel-menu button{color:var(--bg);font-size:12.5px;padding:8px 11px;border-radius:8px}
+.sel-menu button:active{background:rgba(255,255,255,.15)}
+.prose mark.hl{background:#f6e3a8;color:inherit;border-radius:3px;padding:0 1px}
+html[data-theme="dark"] .prose mark.hl{background:#6b5a1e;color:#f3ecd9}
+
+/* ===== نبذة الكتاب ===== */
+.about-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow)}
+.about-card .ab-line{font-size:12.5px;color:var(--muted);margin-bottom:6px}
+.about-card .ab-ex{font-family:var(--serif);font-size:15.5px;line-height:1.9;margin-top:10px;color:var(--ink)}
+.hero-c{align-items:center;text-align:center;flex-direction:column;display:flex;gap:10px}
+.hero-c .cover{width:132px}
+.hero-c h2{font-family:var(--serif);font-size:22px;line-height:1.35;font-weight:700}
+.hero-c .hi-sub{font-size:13px;color:var(--muted);line-height:1.6}
+.meta-chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:4px}
+.meta-chips span{font-size:11.5px;color:var(--muted);background:var(--surface-2);border-radius:999px;padding:6px 11px}

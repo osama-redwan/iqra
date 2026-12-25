@@ -61,7 +61,10 @@ const S = {
   assign: {},         // bookId -> [shelfId]
   settings: { fs: 20, lh: 1.95, theme: 'auto', font: 'amiri' },
   filter: 'all',
+  status: 'reading',
   query: '',
+  stats: { minutes: 0 },
+  highlights: [],
 };
 
 const SETTINGS_KEY = 'iqra.settings';
@@ -140,12 +143,15 @@ async function loadLibrary() {
   S.shelves = (await DB.get('kv', 'shelves')) || [];
   S.assign = (await DB.get('kv', 'assign')) || {};
   S.uploads = (await DB.get('kv', 'uploads')) || [];
+  S.stats = (await DB.get('kv', 'stats')) || { minutes: 0 };
+  S.highlights = (await DB.get('kv', 'highlights')) || [];
   try {
     const r = await fetch('./books/index.json', { cache: 'no-cache' });
     S.builtin = (await r.json()).books || [];
   } catch (e) { S.builtin = []; }
   renderLibrary();
   renderContinue();
+  renderStats();
 }
 
 const allMeta = () => [...S.builtin, ...S.uploads];
@@ -182,10 +188,19 @@ function renderChips() {
   $$('.chip', wrap).forEach(c => c.addEventListener('click', () => { S.filter = c.dataset.shelf; renderChips(); renderLibrary(); }));
 }
 
+function inStatus(meta, st) {
+  if (st === 'all') return true;
+  const p = S.pos[meta.id];
+  if (st === 'reading') return !!(p && p.frac < 0.995);
+  if (st === 'done') return !!p && p.frac >= 0.995;
+  if (st === 'saved') return S.marks.some(x => x.bookId === meta.id);
+  return true;
+}
+
 function renderLibrary() {
   renderChips();
   const q = normAr(S.query.trim());
-  let items = allMeta().filter(m => inShelf(m, S.filter));
+  let items = allMeta().filter(m => inShelf(m, S.filter) && inStatus(m, S.status));
   if (q) items = items.filter(m => normAr(m.title + ' ' + (m.subtitle || '') + ' ' + (m.series || '')).includes(q));
 
   // اجمع السلاسل في بطاقة واحدة
@@ -211,10 +226,12 @@ function renderLibrary() {
       </div>`;
     }
     const m = c.meta; const p = progressOf(m.id);
+    const done = p >= 0.995;
     return `<div class="bookcard" data-book="${esc(m.id)}">
       ${coverHTML(m)}
+      ${done ? '<span class="bc-badge2">تمّ</span>' : ''}
       <div class="bc-title">${esc(m.title)}</div>
-      <div class="bc-meta">${m.type === 'pdf' ? 'ملف PDF' : ar(m.chapters || 0) + ' فصلًا'}${p > 0 ? ' · ' + ar(Math.round(p * 100)) + '٪' : ''}</div>
+      <div class="bc-meta">${m.type === 'pdf' ? 'ملف PDF' : ar(m.chapters || 0) + ' فصلًا'}${p > 0 ? ' · <span class="bc-pct">' + ar(Math.round(p * 100)) + '٪</span>' : ''}</div>
       <div class="bc-prog"><i style="width:${Math.round(p * 100)}%"></i></div>
     </div>`;
   }).join('');
@@ -247,18 +264,38 @@ function renderContinue() {
   if (!entries.length) { card.innerHTML = ''; return; }
   const [id, p] = entries[0];
   const m = metaById(id);
-  card.innerHTML = `<div class="cont" data-book="${esc(id)}">
-    <div class="cont-cover">${coverHTML(m)}</div>
-    <div class="cont-txt">
-      <div class="cont-kicker">تابع من حيث توقفت</div>
-      <div class="cont-title">${esc(m.title)}</div>
-      <div class="cont-ch">${esc(p.chTitle || '')}</div>
+  const total = m.chapters || 0;
+  const left = Math.max(0, total - (p.ch + 1));
+  card.innerHTML = `<div class="cont2" data-book="${esc(id)}">
+    <div class="c2-cover">${coverHTML(m)}</div>
+    <div class="c2-body">
+      <div class="c2-kicker">تابع القراءة</div>
+      <div class="c2-title">${esc(m.title)}</div>
+      <div class="c2-ch">${esc(p.chTitle || '')}</div>
       <div class="cont-bar"><i style="width:${Math.round(p.frac * 100)}%"></i></div>
+      <div class="c2-meta"><span>${ar(Math.round(p.frac * 100))}٪</span><span>${left ? 'بقي ' + ar(left) + ' فصلًا' : 'الفصل الأخير'}</span></div>
     </div>
-    <button class="cont-go">تابع</button>
+    <button class="c2-go">أكمل</button>
   </div>`;
-  $('.cont', card).addEventListener('click', () => resume(id));
+  $('.cont2', card).addEventListener('click', () => resume(id));
 }
+
+function renderStats() {
+  const metas = allMeta();
+  const done = metas.filter(m => progressOf(m.id) >= 0.995).length;
+  const reading = metas.filter(m => { const p = S.pos[m.id]; return p && p.frac < 0.995; }).length;
+  const mins = Math.round(S.stats.minutes || 0);
+  $('#stats-row').innerHTML = `
+    <div class="stat"><b>${ar(reading)}</b><span>قيد القراءة</span></div>
+    <div class="stat"><b>${ar(done)}</b><span>كتب مكتملة</span></div>
+    <div class="stat"><b>${ar(mins)}</b><span>دقيقة قراءة</span></div>`;
+}
+
+$$('#status-tabs button').forEach(b => b.addEventListener('click', () => {
+  S.status = b.dataset.status;
+  $$('#status-tabs button').forEach(x => x.classList.toggle('on', x === b));
+  renderLibrary();
+}));
 
 $('#lib-search').addEventListener('input', debounce(e => { S.query = e.target.value; renderLibrary(); }, 140));
 $('#btn-search-all').addEventListener('click', () => openSearch(null));
@@ -274,22 +311,26 @@ async function openBook(id, push = true) {
 
   const p = S.pos[id];
   const hero = $('#book-hero');
-  hero.innerHTML = `<div class="hero">
-    <div style="width:118px;flex:none">${coverHTML(meta)}</div>
-    <div class="hero-info">
-      <h2>${esc(meta.title)}</h2>
-      ${meta.subtitle ? `<div class="hi-sub">${esc(meta.subtitle)}</div>` : ''}
-      <div class="hi-meta">${esc(meta.role || '')} ${esc(meta.author || '')}${meta.year ? ' · ' + esc(meta.year) : ''}</div>
-      <div class="hi-meta">${meta.type === 'pdf' ? 'ملف PDF' : ar(meta.chapters || 0) + ' فصلًا'}</div>
-      <div class="hero-actions">
-        <button class="btn primary" id="btn-read">${p ? 'تابع من حيث توقفت' : 'ابدأ القراءة'}</button>
-        ${meta.type === 'pdf' ? '' : '<button class="btn" id="btn-book-search">بحث في الكتاب</button>'}
-      </div>
+  hero.innerHTML = `<div class="hero-c">
+    <div>${coverHTML(meta)}</div>
+    <h2>${esc(meta.title)}</h2>
+    ${meta.subtitle ? `<div class="hi-sub">${esc(meta.subtitle)}</div>` : ''}
+    <div class="meta-chips">
+      <span>${esc(meta.author || '')}</span>
+      ${meta.role ? `<span>${esc(meta.role)}</span>` : ''}
+      ${meta.type === 'pdf' ? '<span>ملف PDF</span>' : `<span>${ar(meta.chapters || 0)} فصلًا</span>`}
+      ${meta.year ? `<span>${esc(meta.year)}</span>` : ''}
+      ${p ? `<span>${ar(Math.round(p.frac * 100))}٪ مقروء</span>` : ''}
+    </div>
+    <div class="hero-actions">
+      <button class="btn primary" id="btn-read">${p ? 'أكمل القراءة' : 'ابدأ القراءة'}</button>
+      ${meta.type === 'pdf' ? '' : '<button class="btn" id="btn-book-search">بحث في الكتاب</button>'}
     </div>
   </div>`;
 
   const body = $('#book-body');
-  body.innerHTML = `<div class="section"><h3>${meta.type === 'pdf' ? 'الملف' : 'الفهرس'}</h3><div id="book-toc-wrap"></div></div>
+  body.innerHTML = `<div class="section"><h3>عن الكتاب</h3><div id="book-about"></div></div>
+    <div class="section"><h3>${meta.type === 'pdf' ? 'الملف' : 'الفصول'}</h3><div id="book-toc-wrap"></div></div>
     <div class="section"><h3>العلامات والملاحظات</h3><div id="book-marks-wrap"></div></div>`;
 
   if (meta.type === 'pdf') {
@@ -300,6 +341,13 @@ async function openBook(id, push = true) {
     const doc = await getDoc(id);
     if (!doc) { $('#book-toc-wrap').innerHTML = '<div class="set-note">تعذّر تحميل الكتاب. تأكد من الاتصال ثم أعد المحاولة.</div>'; return; }
     const curCh = S.pos[id]?.ch ?? -1;
+    const chars = doc.chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
+    const paras = (doc.chapters[0]?.blocks || []).filter(b => b.k === 'p').slice(0, 2).map(b => stripTags(b.t));
+    const excerpt = paras.join(' ').slice(0, 330);
+    $('#book-about').innerHTML = `<div class="about-card">
+      <div class="ab-line">${esc(meta.author || '')}${meta.role ? ' · ' + esc(meta.role) : ''} · ${ar(doc.chapters.length)} فصلًا · ${ar(Math.round(chars / 1000))} ألف حرف</div>
+      ${excerpt ? `<div class="ab-ex">${esc(excerpt)}…</div>` : ''}
+    </div>`;
     $('#book-toc-wrap').innerHTML = `<div class="toc-list">${doc.chapters.map((c, i) => `
       <div class="toc-row" data-ch="${i}">
         <span class="tr-n">${ar(i + 1)}</span>
@@ -402,6 +450,20 @@ async function getDoc(id) {
 
 /* ------------------------- القارئ ------------------------- */
 const R = { doc: null, id: null, ch: 0, rendered: 0, blocks: [], chTitle: '' };
+let readTimer = null, readSecs = 0;
+function startReading() {
+  if (readTimer) return;
+  readTimer = setInterval(() => {
+    if (document.hidden) return;
+    readSecs += 10;
+    if (readSecs >= 30) { S.stats.minutes = (S.stats.minutes || 0) + readSecs / 60; readSecs = 0; DB.put('kv', S.stats, 'stats'); }
+  }, 10000);
+}
+function stopReading() {
+  if (readTimer) { clearInterval(readTimer); readTimer = null; }
+  if (readSecs > 5) { S.stats.minutes = (S.stats.minutes || 0) + readSecs / 60; DB.put('kv', S.stats, 'stats'); renderStats(); }
+  readSecs = 0;
+}
 const CHUNK = 220;
 
 async function openReader(id, ch = 0, bi = null, delta = 0) {
@@ -412,11 +474,14 @@ async function openReader(id, ch = 0, bi = null, delta = 0) {
   R.doc = doc; R.id = id; R.ch = Math.max(0, Math.min(ch, doc.chapters.length - 1));
   R.savedBi = bi; R.savedDelta = delta;
   $('#view-reader').hidden = false;
+  markTheme();
+  startReading();
   history.pushState({ reader: true }, '');
   renderChapter();
 }
 
 async function closeReader() {
+  stopReading();
   await savePosNow();
   $('#view-reader').hidden = true;
   R.doc = null;
@@ -470,6 +535,7 @@ function appendChunk() {
   frag.innerHTML = R.blocks.slice(R.rendered, end).map((b, j) => blockHTML(b, R.rendered + j)).join('');
   while (frag.firstChild) art.appendChild(frag.firstChild);
   R.rendered = end;
+  applyHighlights();
 }
 
 $('#rd-scroll').addEventListener('scroll', () => {
@@ -511,7 +577,10 @@ function updateProgress() {
   if (!R.doc) return;
   const f = overallFraction();
   $('#rd-progress i').style.width = (f * 100).toFixed(2) + '%';
-  $('#rd-pos').textContent = ar(Math.round(f * 100)) + '٪';
+  const pct = ar(Math.round(f * 100)) + '٪';
+  $('#rd-pct').textContent = pct;
+  const sl = $('#rd-slider');
+  if (sl && document.activeElement !== sl) sl.value = String(Math.round(chapterFraction() * 1000));
 }
 
 function currentBlock() {
@@ -547,11 +616,31 @@ window.addEventListener('pagehide', () => savePos());
 
 /* --- أزرار القارئ --- */
 $('#rd-back').onclick = () => closeReader();
-$('#rd-prev').onclick = () => goChapter(-1);
-$('#rd-next').onclick = () => goChapter(1);
 $('#rd-toc').onclick = openToc;
+$('#rd-toc2').onclick = openToc;
 $('#rd-aa').onclick = openAa;
-$('#rd-pos').onclick = () => { savePos(); toast('حُفظ موضعك'); };
+$('#rd-mark').onclick = () => addBookmark('');
+$('#rd-minus').onclick = () => stepFont(-1);
+$('#rd-plus').onclick = () => stepFont(1);
+$('#rd-slider').addEventListener('input', e => {
+  const sc = $('#rd-scroll');
+  const max = sc.scrollHeight - sc.clientHeight;
+  if (max > 0) sc.scrollTop = max * (+e.target.value / 1000);
+});
+$$('#rd-themes button').forEach(b => b.addEventListener('click', () => {
+  S.settings.theme = b.dataset.theme;
+  saveSettings();
+  markTheme();
+}));
+
+function stepFont(d) {
+  S.settings.fs = Math.max(16, Math.min(32, S.settings.fs + d));
+  saveSettings();
+  toast('حجم الخط ' + ar(S.settings.fs));
+}
+function markTheme() {
+  $$('#rd-themes button').forEach(b => b.classList.toggle('on', b.dataset.theme === S.settings.theme));
+}
 
 /* --- الحواشي --- */
 $('#rd-article').addEventListener('click', e => {
@@ -562,6 +651,89 @@ $('#rd-article').addEventListener('click', e => {
   openSheet('fn');
   $('#fn-body').innerHTML = `<div class="fn-item"><b>${ar(n)}</b><span>${esc(txt || '—')}</span></div>`;
 });
+
+/* --- التحديد: نسخ / تمييز / ملاحظة / مشاركة --- */
+const selMenu = $('#sel-menu');
+let selInfo = null;
+function hideSelMenu() { selMenu.hidden = true; selInfo = null; }
+
+document.addEventListener('selectionchange', () => {
+  const art = $('#rd-article');
+  if (!R.doc || !art) return;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return hideSelMenu();
+  const text = sel.toString().replace(/\s+/g, ' ').trim();
+  if (text.length < 2) return hideSelMenu();
+  const range = sel.getRangeAt(0);
+  if (!art.contains(range.commonAncestorContainer)) return hideSelMenu();
+  const node = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+  const blk = node && node.closest ? node.closest('[data-bi]') : null;
+  selInfo = { text, bi: blk ? +blk.dataset.bi : null, ch: R.ch };
+  const rect = range.getBoundingClientRect();
+  if (!rect || (!rect.width && !rect.height)) return hideSelMenu();
+  selMenu.hidden = false;
+  selMenu.style.top = Math.max(8, rect.top - 50) + 'px';
+  selMenu.style.left = Math.max(8, Math.min(window.innerWidth - 230, rect.left + rect.width / 2 - 115)) + 'px';
+});
+
+$$('#sel-menu button').forEach(b => b.addEventListener('click', async () => {
+  if (!selInfo) return;
+  const { text, bi, ch } = selInfo;
+  const act = b.dataset.sel;
+  hideSelMenu();
+  try { window.getSelection().removeAllRanges(); } catch (e) {}
+  if (act === 'copy' || (act === 'share' && !navigator.share)) {
+    try { await navigator.clipboard.writeText(text); toast('نُسخ النص'); }
+    catch (e) { toast('تعذّر النسخ'); }
+    return;
+  }
+  if (act === 'share') {
+    try { await navigator.share({ text }); } catch (e) {}
+    return;
+  }
+  if (act === 'hl') {
+    S.highlights.push({ id: 'h' + Date.now().toString(36), bookId: R.id, ch, bi, text, at: Date.now() });
+    await DB.put('kv', S.highlights, 'highlights');
+    applyHighlights();
+    toast('تم التمييز');
+    return;
+  }
+  if (act === 'note') { showNoteSheet(text, bi, ch); }
+}));
+
+function applyHighlights() {
+  if (!R.doc) return;
+  const list = S.highlights.filter(h => h.bookId === R.id && h.ch === R.ch && h.bi != null);
+  if (!list.length) return;
+  $$('#rd-article [data-bi]').forEach(el => {
+    const bi = +el.dataset.bi;
+    list.filter(h => h.bi === bi).forEach(h => {
+      const needle = esc(h.text);
+      if (!needle) return;
+      if (el.innerHTML.includes('<mark class="hl">' + needle)) return;
+      if (el.innerHTML.includes(needle)) el.innerHTML = el.innerHTML.replace(needle, '<mark class="hl">' + needle + '</mark>');
+    });
+  });
+}
+
+function showNoteSheet(text, bi, ch) {
+  openSheet('fn');
+  $('#fn-body').innerHTML = `
+    <div class="set-note" style="padding:0 0 10px">النص المحدد: «${esc(text).slice(0, 140)}»</div>
+    <div class="field"><label>ملاحظتك</label><input type="text" id="note-in" placeholder="اكتب ملاحظتك"></div>
+    <button class="btn primary wide" id="note-save">حفظ الملاحظة</button>`;
+  $('#note-save').onclick = async () => {
+    const v = ($('#note-in').value || '').trim();
+    if (!v) return toast('اكتب الملاحظة أولًا');
+    S.marks.push({
+      id: 'm' + Date.now().toString(36), bookId: R.id, ch, bi,
+      chTitle: R.chTitle, text: String(text).slice(0, 160), note: v, at: Date.now(),
+    });
+    await DB.put('kv', S.marks, 'marks');
+    closeSheets();
+    toast('حُفظت الملاحظة');
+  };
+}
 
 /* --- الفهرس --- */
 function openToc() {
