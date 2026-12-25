@@ -229,7 +229,14 @@ function renderChips() {
   const wrap = $('#shelf-chips');
   wrap.innerHTML = visibleShelves().map(s =>
     `<button class="chip ${S.filter === s.id ? 'active' : ''}" data-shelf="${s.id}">${esc(s.name)}</button>`).join('');
-  $$('.chip', wrap).forEach(c => c.addEventListener('click', () => { S.filter = c.dataset.shelf; renderChips(); renderLibrary(); }));
+  $$('.chip', wrap).forEach(c => c.addEventListener('click', () => {
+    S.filter = c.dataset.shelf;
+    if (c.dataset.shelf !== 'all') {
+      S.status = 'all';
+      $$('#status-tabs button').forEach(x => x.classList.toggle('on', x.dataset.status === 'all'));
+    }
+    renderChips(); renderLibrary();
+  }));
 }
 
 function inStatus(meta, st) {
@@ -508,10 +515,8 @@ async function getDoc(id) {
 
 /* ------------------------- قارئ PDF ------------------------- */
 let pdfjsPromise = null;
-function loadPdfjs() {
-  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
-  if (pdfjsPromise) return pdfjsPromise;
-  pdfjsPromise = new Promise((res, rej) => {
+function loadPdfjsLegacy() {
+  return new Promise((res, rej) => {
     const sc = document.createElement('script');
     sc.src = './vendor/pdf/pdf.min.js';
     sc.onload = () => {
@@ -523,6 +528,22 @@ function loadPdfjs() {
     sc.onerror = () => rej(new Error('pdfjs'));
     document.head.appendChild(sc);
   });
+}
+function loadPdfjs() {
+  if (window.__pdfjs) return Promise.resolve(window.__pdfjs);
+  if (pdfjsPromise) return pdfjsPromise;
+  pdfjsPromise = (async () => {
+    try {
+      const mod = await import('./vendor/pdf/pdf6.min.mjs');
+      mod.GlobalWorkerOptions.workerSrc = './vendor/pdf/pdf6.worker.min.mjs';
+      window.__pdfjs = mod;
+      return mod;
+    } catch (e) {
+      const legacy = await loadPdfjsLegacy();
+      window.__pdfjs = legacy;
+      return legacy;
+    }
+  })();
   return pdfjsPromise;
 }
 
@@ -535,8 +556,19 @@ async function openPdfReader(id, page) {
   try { pdfjs = await loadPdfjs(); } catch (e) { return toast('تعذّر تحميل قارئ PDF'); }
   const data = new Uint8Array(await blob.arrayBuffer());
   let pdf;
-  try { pdf = await pdfjs.getDocument({ data }).promise; }
-  catch (e) { return toast('تعذّرت قراءة الملف'); }
+  try {
+    pdf = await pdfjs.getDocument({
+      data,
+      useSystemFonts: false,
+      isEvalSupported: false,
+      cMapUrl: './vendor/pdf/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: './vendor/pdf/standard_fonts/',
+    }).promise;
+  } catch (e) {
+    try { pdf = await pdfjs.getDocument({ data }).promise; }
+    catch (e2) { return toast('تعذّرت قراءة الملف'); }
+  }
   R.id = id;
   R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title };
   const saved = S.pos[id]?.ch || 0;
@@ -1130,7 +1162,10 @@ function renderShelves() {
     </div>`).join('');
   $$('.shelf-card', wrap).forEach(c => c.addEventListener('click', e => {
     if (e.target.dataset.del) return;
-    S.filter = c.dataset.shelf; renderLibrary(); showView('library');
+    S.filter = c.dataset.shelf;
+    S.status = 'all';
+    $$('#status-tabs button').forEach(x => x.classList.toggle('on', x.dataset.status === 'all'));
+    renderLibrary(); showView('library');
   }));
   $$('.sc-del', wrap).forEach(b => b.addEventListener('click', async e => {
     e.stopPropagation();
@@ -1453,7 +1488,14 @@ loadLibrary().then(() => {
 });
 
 if ('serviceWorker' in navigator) {
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.getRegistration().then(r => { if (r) r.update().catch(() => {}); }).catch(() => {});
   });
 }
