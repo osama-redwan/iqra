@@ -1159,7 +1159,7 @@ function openAdd() {
     const f = e.target.files[0];
     if (!f) return;
     pending = f;
-    $('#add-title').value = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+    $('#add-title').value = cleanTitle(f.name);
     $('#add-form').hidden = false;
     const ext = (f.name.split('.').pop() || '').toLowerCase();
     $('#add-note').innerHTML = `<div class="set-note">${ext === 'pdf'
@@ -1241,6 +1241,19 @@ async function parseText(file, title) {
   flush();
   if (cur.blocks.length || !chapters.length) chapters.push(cur);
   return chapters.filter(c => c.blocks.length || c.t);
+}
+
+/* --- اسم ملف -> عنوان مقروء --- */
+function cleanTitle(name) {
+  let t = String(name).replace(/\.[^.]+$/, '').replace(/[\u200e\u200f]/g, '');
+  t = t.replace(/[_]+/g, ' ').replace(/\s*-\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  const parts = t.split(' ').filter(w => {
+    if (/^[0-9a-f]{6,}$/i.test(w) && /[a-f]/i.test(w) && /[0-9]/.test(w)) return false;
+    if (/^[0-9a-f]{10,}$/i.test(w)) return false;
+    return true;
+  });
+  while (parts.length > 1 && /^[0-9]{1,2}$/.test(parts[0])) parts.shift();
+  return parts.join(' ').trim() || 'كتاب بلا عنوان';
 }
 
 /* --- صورة الغلاف --- */
