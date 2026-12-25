@@ -331,7 +331,7 @@ async function openBook(id, push = true) {
     </div>
     <div class="hero-actions">
       <button class="btn primary" id="btn-read">${p ? 'أكمل القراءة' : 'ابدأ القراءة'}</button>
-      ${meta.type === 'pdf' ? '' : '<button class="btn" id="btn-book-search">بحث في الكتاب</button>'}
+      ${meta.type === 'pdf' ? '<button class="btn" id="btn-pdf-ext">فتح في عارض الجهاز</button>' : '<button class="btn" id="btn-book-search">بحث في الكتاب</button>'}
     </div>
   </div>`;
 
@@ -342,8 +342,10 @@ async function openBook(id, push = true) {
 
   if (meta.type === 'pdf') {
     $('#book-toc-wrap').innerHTML = `<div class="set-note">هذا الكتاب ملف PDF محفوظ في التطبيق. يفتح في عارض الجهاز.</div>`;
-    $('#btn-read').textContent = 'افتح الملف';
-    $('#btn-read').addEventListener('click', () => openPdf(id));
+    $('#btn-read').textContent = p ? 'أكمل القراءة' : 'اقرأ الآن';
+    $('#btn-read').addEventListener('click', () => openPdfReader(id));
+    const ext = $('#btn-pdf-ext');
+    if (ext) ext.addEventListener('click', () => openPdf(id));
   } else {
     const doc = await getDoc(id);
     if (!doc) { $('#book-toc-wrap').innerHTML = '<div class="set-note">تعذّر تحميل الكتاب. تأكد من الاتصال ثم أعد المحاولة.</div>'; return; }
@@ -461,6 +463,72 @@ async function getDoc(id) {
   return doc;
 }
 
+/* ------------------------- قارئ PDF ------------------------- */
+let pdfjsPromise = null;
+function loadPdfjs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (pdfjsPromise) return pdfjsPromise;
+  pdfjsPromise = new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = './vendor/pdf/pdf.min.js';
+    sc.onload = () => {
+      try {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf/pdf.worker.min.js';
+        res(window.pdfjsLib);
+      } catch (e) { rej(e); }
+    };
+    sc.onerror = () => rej(new Error('pdfjs'));
+    document.head.appendChild(sc);
+  });
+  return pdfjsPromise;
+}
+
+async function openPdfReader(id, page) {
+  const meta = metaById(id);
+  if (!meta) return;
+  const blob = await DB.get('blobs', id);
+  if (!blob) return toast('الملف غير موجود');
+  let pdfjs;
+  try { pdfjs = await loadPdfjs(); } catch (e) { return toast('تعذّر تحميل قارئ PDF'); }
+  const data = new Uint8Array(await blob.arrayBuffer());
+  let pdf;
+  try { pdf = await pdfjs.getDocument({ data }).promise; }
+  catch (e) { return toast('تعذّرت قراءة الملف'); }
+  R.id = id;
+  R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title };
+  const saved = S.pos[id]?.ch || 0;
+  R.ch = Math.max(0, Math.min(page != null ? page : saved, pdf.numPages - 1));
+  $('#view-reader').hidden = false;
+  $('#rd-book').textContent = meta.title;
+  markTheme();
+  startReading();
+  history.pushState({ reader: true }, '');
+  await renderPdfPage();
+}
+
+async function renderPdfPage() {
+  const art = $('#rd-article');
+  art.innerHTML = '';
+  art.classList.add('pdf-mode');
+  const pdf = R.doc.pdf;
+  const page = await pdf.getPage(R.ch + 1);
+  const base = page.getViewport({ scale: 1 });
+  const width = Math.min(art.clientWidth || window.innerWidth - 40, 900);
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const vp = page.getViewport({ scale: (width / base.width) * dpr });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(vp.width);
+  canvas.height = Math.round(vp.height);
+  canvas.style.width = '100%';
+  canvas.dataset.page = String(R.ch);
+  art.appendChild(canvas);
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+  $('#rd-chapter').textContent = 'صفحة ' + ar(R.ch + 1) + ' من ' + ar(R.doc.pages);
+  renderChapterNav();
+  updateProgress();
+  $('#rd-scroll').scrollTop = 0;
+}
+
 /* ------------------------- القارئ ------------------------- */
 const R = { doc: null, id: null, ch: 0, rendered: 0, blocks: [], chTitle: '' };
 let readTimer = null, readSecs = 0;
@@ -481,7 +549,8 @@ const CHUNK = 220;
 
 async function openReader(id, ch = 0, bi = null, delta = 0) {
   const meta = metaById(id);
-  if (!meta || meta.type === 'pdf') return openPdf(id);
+  if (!meta) return;
+  if (meta.type === 'pdf') return openPdfReader(id, ch);
   const doc = await getDoc(id);
   if (!doc) return toast('تعذّر تحميل الكتاب');
   R.doc = doc; R.id = id; R.ch = Math.max(0, Math.min(ch, doc.chapters.length - 1));
@@ -497,6 +566,7 @@ async function closeReader() {
   stopReading();
   await savePosNow();
   $('#view-reader').hidden = true;
+  $('#rd-article').classList.remove('pdf-mode');
   R.doc = null;
   if (currentBookId) openBook(currentBookId, false); else showView('library', false);
 }
@@ -560,6 +630,14 @@ $('#rd-scroll').addEventListener('scroll', () => {
 
 function renderChapterNav() {
   const nav = $('#rd-chnav');
+  if (R.doc && R.doc.isPdf) {
+    nav.innerHTML = `<button ${R.ch === 0 ? 'disabled' : ''} id="nav-prev">‹ الصفحة السابقة</button>
+      <button ${R.ch >= R.doc.pages - 1 ? 'disabled' : ''} id="nav-next">الصفحة التالية ›</button>`;
+    const p1 = $('#nav-prev'), x1 = $('#nav-next');
+    if (p1) p1.onclick = () => goChapter(-1);
+    if (x1) x1.onclick = () => goChapter(1);
+    return;
+  }
   const n = R.doc.chapters.length;
   nav.innerHTML = `<button ${R.ch === 0 ? 'disabled' : ''} id="nav-prev">‹ الفصل السابق</button>
     <button ${R.ch >= n - 1 ? 'disabled' : ''} id="nav-next">الفصل التالي ›</button>`;
@@ -568,6 +646,12 @@ function renderChapterNav() {
   if (x) x.onclick = () => goChapter(1);
 }
 function goChapter(d) {
+  if (R.doc && R.doc.isPdf) {
+    savePosNow();
+    R.ch = Math.max(0, Math.min(R.doc.pages - 1, R.ch + d));
+    renderPdfPage();
+    return;
+  }
   savePos(true);
   R.ch = Math.max(0, Math.min(R.doc.chapters.length - 1, R.ch + d));
   R.savedBi = null;
@@ -583,6 +667,7 @@ function chapterFraction() {
 }
 function overallFraction() {
   if (!R.doc) return 0;
+  if (R.doc.isPdf) return Math.min(1, (R.ch + 1) / R.doc.pages);
   const n = R.doc.chapters.length;
   return Math.min(1, (R.ch + chapterFraction()) / n);
 }
@@ -593,7 +678,11 @@ function updateProgress() {
   const pct = ar(Math.round(f * 100)) + '٪';
   $('#rd-pct').textContent = pct;
   const sl = $('#rd-slider');
-  if (sl && document.activeElement !== sl) sl.value = String(Math.round(chapterFraction() * 1000));
+  if (sl && document.activeElement !== sl) {
+    sl.value = R.doc.isPdf
+      ? String(Math.round((R.ch / Math.max(1, R.doc.pages - 1)) * 1000))
+      : String(Math.round(chapterFraction() * 1000));
+  }
 }
 
 function currentBlock() {
@@ -610,6 +699,12 @@ function currentBlock() {
 
 async function savePosNow() {
   if (!R.doc || !R.id) return;
+  if (R.doc.isPdf) {
+    S.pos[R.id] = { ch: R.ch, bi: 0, delta: 0, frac: (R.ch + 1) / R.doc.pages, chTitle: 'صفحة ' + (R.ch + 1), at: Date.now() };
+    await DB.put('kv', S.pos, 'pos');
+    renderContinue();
+    return;
+  }
   const { bi, delta } = currentBlock();
   const frac = overallFraction();
   S.pos[R.id] = { ch: R.ch, bi, delta: Math.round(delta), frac, chTitle: R.chTitle, at: Date.now() };
@@ -636,6 +731,11 @@ $('#rd-mark').onclick = () => addBookmark('');
 $('#rd-minus').onclick = () => stepFont(-1);
 $('#rd-plus').onclick = () => stepFont(1);
 $('#rd-slider').addEventListener('input', e => {
+  if (R.doc && R.doc.isPdf) {
+    const pg = Math.round((+e.target.value / 1000) * Math.max(1, R.doc.pages - 1));
+    if (pg !== R.ch) { R.ch = pg; renderPdfPage(); }
+    return;
+  }
   const sc = $('#rd-scroll');
   const max = sc.scrollHeight - sc.clientHeight;
   if (max > 0) sc.scrollTop = max * (+e.target.value / 1000);
