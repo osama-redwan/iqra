@@ -560,6 +560,7 @@ async function openPdfReader(id, page) {
     pdf = await pdfjs.getDocument({
       data,
       useSystemFonts: false,
+      disableFontFace: true,
       isEvalSupported: false,
       cMapUrl: './vendor/pdf/cmaps/',
       cMapPacked: true,
