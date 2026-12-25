@@ -161,6 +161,31 @@ const allMeta = () => [...S.builtin, ...S.uploads];
 const metaById = id => allMeta().find(b => b.id === id);
 const seriesOf = meta => meta.series ? allMeta().filter(b => b.series === meta.series).sort((a, b) => a.order - b.order) : null;
 
+/* ------------------------- حفظ الكتب للعمل دون اتصال ------------------------- */
+const PREFETCH_KEY = 'iqra.prefetched';
+function prefetchedMap() {
+  try { return JSON.parse(localStorage.getItem(PREFETCH_KEY) || '{}'); } catch (e) { return {}; }
+}
+function offlineReadyCount() {
+  const done = prefetchedMap();
+  return S.builtin.filter(m => done[m.id]).length;
+}
+async function prefetchBooks() {
+  if (!navigator.onLine) return;
+  const done = prefetchedMap();
+  for (const m of S.builtin) {
+    if (done[m.id]) continue;
+    try {
+      const r = await fetch('./books/' + m.id + '.json');
+      if (!r.ok) continue;
+      await r.blob();
+      done[m.id] = 1;
+      localStorage.setItem(PREFETCH_KEY, JSON.stringify(done));
+    } catch (e) { return; }
+  }
+  if (currentView === 'settings') renderSettings();
+}
+
 /* ------------------------- الغلاف ------------------------- */
 function coverHTML(meta, cls = '') {
   const img = S.covers[meta.id] || (meta.series ? S.covers['series:' + meta.series] : null);
@@ -1375,7 +1400,8 @@ function renderSettings() {
     </div>
     <div class="set-group">
       <div class="set-row"><div class="sr-label">كتب المكتبة<span class="sr-hint">${ar(total)} كتابًا · ${ar(S.marks.length)} علامة</span></div></div>
-      <div class="set-row"><div class="sr-label">تحديث التطبيق<span class="sr-hint">يعمل دون اتصال بعد أول فتح</span></div>
+      <div class="set-row"><div class="sr-label">الكتب المحفوظة على الجهاز<span class="sr-hint">${ar(offlineReadyCount())} من ${ar(S.builtin.length)} — تُنزَّل تلقائيًا للقراءة دون اتصال</span></div></div>
+      <div class="set-row"><div class="sr-label">تحديث التطبيق<span class="sr-hint">افتح التطبيق مرة بعد كل تحديث</span></div>
         <button class="icon-btn" id="st-update">تحديث</button></div>
     </div>
     <div class="set-group">
@@ -1405,6 +1431,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
 loadLibrary().then(() => {
   showView('library', false);
   history.replaceState({ view: 'library' }, '');
+  setTimeout(() => { prefetchBooks().catch(() => {}); }, 2500);
 });
 
 if ('serviceWorker' in navigator) {
