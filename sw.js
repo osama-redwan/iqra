@@ -1,5 +1,5 @@
 /* اقرأ — عامل الخدمة */
-const V = 'iqra-v1';
+const V = 'iqra-v2';
 const SHELL = [
   './', './index.html', './assets/app.css', './assets/app.js',
   './manifest.webmanifest', './fonts/amiri-400.woff2', './fonts/amiri-700.woff2',
@@ -30,6 +30,19 @@ self.addEventListener('fetch', e => {
         caches.open(V).then(c => c.put('./index.html', r.clone()));
         return r;
       }).catch(() => caches.match('./index.html'))
+    );
+    return;
+  }
+
+  const shell = /\.(js|css|webmanifest)$/.test(url.pathname) || url.pathname.endsWith('/');
+
+  if (shell) {
+    // الشبكة أولًا لملفات التطبيق، حتى تصل التحديثات فورًا
+    e.respondWith(
+      fetch(req).then(r => {
+        if (r && r.ok) caches.open(V).then(c => c.put(req, r.clone()));
+        return r;
+      }).catch(() => caches.match(req).then(hit => hit || caches.match('./index.html')))
     );
     return;
   }
