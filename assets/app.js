@@ -65,6 +65,7 @@ const S = {
   query: '',
   stats: { minutes: 0 },
   highlights: [],
+  covers: {},
 };
 
 const SETTINGS_KEY = 'iqra.settings';
@@ -145,6 +146,7 @@ async function loadLibrary() {
   S.uploads = (await DB.get('kv', 'uploads')) || [];
   S.stats = (await DB.get('kv', 'stats')) || { minutes: 0 };
   S.highlights = (await DB.get('kv', 'highlights')) || [];
+  S.covers = (await DB.get('kv', 'covers')) || {};
   try {
     const r = await fetch('./books/index.json', { cache: 'no-cache' });
     S.builtin = (await r.json()).books || [];
@@ -160,6 +162,11 @@ const seriesOf = meta => meta.series ? allMeta().filter(b => b.series === meta.s
 
 /* ------------------------- الغلاف ------------------------- */
 function coverHTML(meta, cls = '') {
+  const img = S.covers[meta.id] || (meta.series ? S.covers['series:' + meta.series] : null);
+  if (img) {
+    return `<div class="cover cv-img ${cls}"><img src="${img}" alt="${esc(meta.title)}">
+      <span class="cv-badge2">${esc(meta.series || '')}</span></div>`;
+  }
   const idx = Math.abs(hash(meta.series || meta.id)) % 6;
   return `<div class="cover cv-${idx + 1} ${cls}">
     ${meta.series ? `<div class="cv-series">${esc(meta.series)}</div>` : '<div class="cv-series">&#8203;</div>'}
@@ -409,6 +416,9 @@ function bookMenu(id) {
     </div>
     ${meta.type === 'pdf' ? '' : '<button class="btn wide" id="m-search">بحث في الكتاب</button>'}
     <div style="height:10px"></div>
+    <button class="btn wide" id="m-cover">${S.covers[id] ? 'تغيير غلاف الكتاب' : 'إضافة غلاف للكتاب'}</button>
+    <input type="file" id="m-cover-in" accept="image/*" hidden>
+    <div style="height:10px"></div>
     ${meta.source === 'upload' ? '<button class="btn wide set-danger" id="m-del">حذف الكتاب من المكتبة</button>' : ''}
   `;
   $$('#menu-body [data-sh]').forEach(cb => cb.addEventListener('change', async () => {
@@ -419,6 +429,9 @@ function bookMenu(id) {
     toast('تم تحديث الرف');
   }));
   const ms = $('#m-search'); if (ms) ms.onclick = () => { closeSheets(); openSearch(id); };
+  const mc = $('#m-cover'), mci = $('#m-cover-in');
+  if (mc) mc.onclick = () => mci.click();
+  if (mci) mci.onchange = async () => { if (mci.files[0]) { await setCover(id, mci.files[0]); closeSheets(); } };
   const md = $('#m-del'); if (md) md.onclick = async () => {
     if (!confirm('حذف «' + meta.title + '» من المكتبة؟')) return;
     await DB.del('docs', id); await DB.del('blobs', id);
@@ -932,6 +945,13 @@ function openAdd() {
     </div>
     <div id="add-form" hidden>
       <div class="field"><label>اسم الكتاب</label><input type="text" id="add-title"></div>
+      <div class="field"><label>غلاف الكتاب (اختياري)</label>
+        <div class="cover-pick">
+          <div id="add-cover-prev" class="cover-prev">لا غلاف</div>
+          <button class="btn" id="add-cover-btn">اختر صورة الغلاف</button>
+          <input type="file" id="add-cover-in" accept="image/*" hidden>
+        </div>
+      </div>
       <div class="field"><label>الرف</label>
         <select id="add-shelf">
           <option value="">بلا رف</option>
@@ -946,6 +966,19 @@ function openAdd() {
   let pending = null;
   $('#add-shelf').addEventListener('change', e => {
     $('#add-shelf-new').hidden = e.target.value !== '__new';
+  });
+  let coverFile = null;
+  $('#add-cover-btn').addEventListener('click', () => $('#add-cover-in').click());
+  $('#add-cover-in').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    coverFile = f;
+    try {
+      const d = await imageToCover(f);
+      const prev = $('#add-cover-prev');
+      prev.innerHTML = `<img src="${d}" alt="">`;
+      prev.classList.add('has');
+    } catch (err) { toast('تعذّر قراءة الصورة'); }
   });
   $('#file-in').addEventListener('change', async e => {
     const f = e.target.files[0];
@@ -973,7 +1006,8 @@ function openAdd() {
     const btn = $('#add-go');
     btn.disabled = true; btn.textContent = 'جارٍ الإضافة…';
     try {
-      await addBookFile(pending, title, shelfId);
+      const newId = await addBookFile(pending, title, shelfId);
+      if (coverFile && newId) await setCover(newId, coverFile);
       closeSheets(); renderLibrary(); renderContinue();
       toast('أُضيف الكتاب');
     } catch (err) {
@@ -1003,6 +1037,7 @@ async function addBookFile(file, title, shelfId) {
     S.uploads.push(meta); await DB.put('kv', S.uploads, 'uploads');
   }
   if (shelfId) { S.assign[id] = [...(S.assign[id] || []), shelfId]; await DB.put('kv', S.assign, 'assign'); }
+  return id;
 }
 
 async function parseText(file, title) {
@@ -1031,6 +1066,28 @@ async function parseText(file, title) {
   flush();
   if (cur.blocks.length || !chapters.length) chapters.push(cur);
   return chapters.filter(c => c.blocks.length || c.t);
+}
+
+/* --- صورة الغلاف --- */
+async function imageToCover(file) {
+  const bmp = await createImageBitmap(file);
+  const maxW = 640;
+  const scale = Math.min(1, maxW / bmp.width);
+  const w = Math.max(1, Math.round(bmp.width * scale));
+  const h = Math.max(1, Math.round(bmp.height * scale));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(bmp, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', 0.82);
+}
+async function setCover(bookId, file) {
+  const data = await imageToCover(file);
+  S.covers[bookId] = data;
+  await DB.put('kv', S.covers, 'covers');
+  renderLibrary(); renderContinue();
+  if (currentBookId === bookId) openBook(bookId, false);
+  toast('حُفظ الغلاف');
 }
 
 /* --- قراءة DOCX في المتصفح --- */
