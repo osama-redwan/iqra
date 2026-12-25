@@ -925,7 +925,8 @@ $('#rd-toc').onclick = openToc;
 $('#rd-toc2').onclick = openToc;
 $('#rd-aa').onclick = openAa;
 $('#rd-mark').onclick = () => { if (pdfImageMode()) return toast('العلامات متاحة في وضع النص'); addBookmark(''); };
-$('#rd-img').onclick = () => togglePdfMode();
+const rdImgBtn = $('#rd-img');
+if (rdImgBtn) rdImgBtn.onclick = () => togglePdfMode();
 $('#rd-minus').onclick = () => stepFont(-1);
 $('#rd-plus').onclick = () => stepFont(1);
 $('#rd-slider').addEventListener('input', e => {
