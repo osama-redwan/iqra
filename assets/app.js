@@ -162,28 +162,39 @@ const metaById = id => allMeta().find(b => b.id === id);
 const seriesOf = meta => meta.series ? allMeta().filter(b => b.series === meta.series).sort((a, b) => a.order - b.order) : null;
 
 /* ------------------------- حفظ الكتب للعمل دون اتصال ------------------------- */
-const PREFETCH_KEY = 'iqra.prefetched';
-function prefetchedMap() {
-  try { return JSON.parse(localStorage.getItem(PREFETCH_KEY) || '{}'); } catch (e) { return {}; }
+const BOOKS_CACHE = 'iqra-books';
+const bookUrl = id => new URL('./books/' + id + '.json', location.href).href;
+
+async function openBooksCache() {
+  try { return await caches.open(BOOKS_CACHE); } catch (e) { return null; }
 }
-function offlineReadyCount() {
-  const done = prefetchedMap();
-  return S.builtin.filter(m => done[m.id]).length;
+async function offlineReadyCount() {
+  const c = await openBooksCache();
+  if (!c) return 0;
+  let n = 0;
+  for (const m of S.builtin) { if (await c.match(bookUrl(m.id))) n++; }
+  return n;
 }
 async function prefetchBooks() {
-  if (!navigator.onLine) return;
-  const done = prefetchedMap();
+  const c = await openBooksCache();
+  if (!c || !navigator.onLine) return;
   for (const m of S.builtin) {
-    if (done[m.id]) continue;
+    const u = bookUrl(m.id);
+    if (await c.match(u)) continue;
     try {
-      const r = await fetch('./books/' + m.id + '.json');
+      const r = await fetch(u, { cache: 'no-store' });
       if (!r.ok) continue;
-      await r.blob();
-      done[m.id] = 1;
-      localStorage.setItem(PREFETCH_KEY, JSON.stringify(done));
+      await c.put(u, r.clone());
     } catch (e) { return; }
   }
-  if (currentView === 'settings') renderSettings();
+  refreshOfflineRow();
+}
+
+async function refreshOfflineRow() {
+  const el = document.querySelector('#offline-row .sr-hint');
+  if (!el) return;
+  const n = await offlineReadyCount();
+  el.textContent = ar(n) + ' من ' + ar(S.builtin.length) + ' — تُنزَّل تلقائيًا للقراءة دون اتصال';
 }
 
 /* ------------------------- الغلاف ------------------------- */
@@ -480,10 +491,16 @@ async function getDoc(id) {
   let doc = null;
   if (meta.source === 'upload') doc = await DB.get('docs', id);
   else {
+    const u = bookUrl(id);
     try {
-      const r = await fetch('./books/' + id + '.json');
-      doc = await r.json();
+      const r = await fetch(u);
+      if (r.ok) doc = await r.json();
     } catch (e) { doc = null; }
+    if (!doc) {
+      const c = await openBooksCache();
+      const hit = c ? await c.match(u) : null;
+      if (hit) { try { doc = await hit.json(); } catch (e) { doc = null; } }
+    }
   }
   if (doc) S.docs.set(id, doc);
   return doc;
@@ -1400,7 +1417,7 @@ function renderSettings() {
     </div>
     <div class="set-group">
       <div class="set-row"><div class="sr-label">كتب المكتبة<span class="sr-hint">${ar(total)} كتابًا · ${ar(S.marks.length)} علامة</span></div></div>
-      <div class="set-row"><div class="sr-label">الكتب المحفوظة على الجهاز<span class="sr-hint">${ar(offlineReadyCount())} من ${ar(S.builtin.length)} — تُنزَّل تلقائيًا للقراءة دون اتصال</span></div></div>
+      <div class="set-row" id="offline-row"><div class="sr-label">الكتب المحفوظة على الجهاز<span class="sr-hint">جارٍ الفحص…</span></div></div>
       <div class="set-row"><div class="sr-label">تحديث التطبيق<span class="sr-hint">افتح التطبيق مرة بعد كل تحديث</span></div>
         <button class="icon-btn" id="st-update">تحديث</button></div>
     </div>
@@ -1410,6 +1427,7 @@ function renderSettings() {
         لا حساب ولا اشتراك. يُثبَّت على الشاشة الرئيسية من قائمة المتصفح: «إضافة إلى الشاشة الرئيسية».
       </div>
     </div>`;
+  refreshOfflineRow();
   $('#st-fs').addEventListener('input', e => { S.settings.fs = +e.target.value; saveSettings(); $('#st-fs').previousElementSibling.querySelector('.sr-hint').textContent = ar(S.settings.fs) + ' نقطة'; });
   $$('#st-theme button').forEach(b => b.onclick = () => { S.settings.theme = b.dataset.theme; saveSettings(); renderSettings(); });
   $$('#st-font button').forEach(b => b.onclick = () => { S.settings.font = b.dataset.font; saveSettings(); renderSettings(); });
