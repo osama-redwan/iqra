@@ -93,14 +93,15 @@ function toast(msg) {
   clearTimeout(toastT);
   toastT = setTimeout(() => { t.hidden = true; }, 2200);
 }
+const SHEETS = ['toc', 'aa', 'add', 'search', 'fn', 'menu'];
 function openSheet(id) {
   closeSheets(true);
   $('#scrim').hidden = false;
-  const s = $('#' + id);
-  s.hidden = false;
+  const s = $('#sheet-' + id);
+  if (s) s.hidden = false;
 }
 function closeSheets(keepScrim) {
-  ['sheet-toc', 'sheet-aa', 'sheet-add', 'sheet-search', 'sheet-fn', 'sheet-menu'].forEach(id => { $('#' + id).hidden = true; });
+  SHEETS.forEach(id => { const el = $('#sheet-' + id); if (el) el.hidden = true; });
   if (!keepScrim) $('#scrim').hidden = true;
 }
 $('#scrim').addEventListener('click', () => closeSheets());
@@ -422,7 +423,7 @@ async function closeReader() {
   if (currentBookId) openBook(currentBookId, false); else showView('library', false);
 }
 
-function renderChapter() {
+async function renderChapter() {
   const doc = R.doc, ch = doc.chapters[R.ch];
   R.blocks = ch.blocks || [];
   R.chTitle = ch.t || '';
@@ -436,6 +437,7 @@ function renderChapter() {
   // ضع علامة الوصول إن وُجدت
   if (R.savedBi != null && R.savedBi >= 0) {
     while (R.rendered <= R.savedBi && R.rendered < R.blocks.length) appendChunk();
+    try { await document.fonts.ready; } catch (e) {}
     const el = art.querySelector(`[data-bi="${R.savedBi}"]`);
     const sc = $('#rd-scroll');
     if (el) {
