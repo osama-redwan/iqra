@@ -140,6 +140,7 @@ window.addEventListener('popstate', e => {
 async function loadLibrary() {
   loadSettings(); applySettings();
   S.pos = (await DB.get('kv', 'pos')) || {};
+  mergeLocalPositions();
   S.marks = (await DB.get('kv', 'marks')) || [];
   S.shelves = (await DB.get('kv', 'shelves')) || [];
   S.assign = (await DB.get('kv', 'assign')) || {};
@@ -647,9 +648,9 @@ function renderChapterNav() {
 }
 function goChapter(d) {
   if (R.doc && R.doc.isPdf) {
-    savePosNow();
     R.ch = Math.max(0, Math.min(R.doc.pages - 1, R.ch + d));
     renderPdfPage();
+    savePosNow();
     return;
   }
   savePos(true);
@@ -697,17 +698,40 @@ function currentBlock() {
   return { bi, delta };
 }
 
+function persistPosSync(id, obj) {
+  try { localStorage.setItem('iqra.pos.' + id, JSON.stringify(obj)); } catch (e) {}
+}
+
+function mergeLocalPositions() {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || k.indexOf('iqra.pos.') !== 0) continue;
+      const id = k.slice(9);
+      let obj = null;
+      try { obj = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) {}
+      if (!obj || typeof obj.at !== 'number') continue;
+      const cur = S.pos[id];
+      if (!cur || (cur.at || 0) < obj.at) S.pos[id] = obj;
+    }
+  } catch (e) {}
+}
+
 async function savePosNow() {
   if (!R.doc || !R.id) return;
   if (R.doc.isPdf) {
-    S.pos[R.id] = { ch: R.ch, bi: 0, delta: 0, frac: (R.ch + 1) / R.doc.pages, chTitle: 'صفحة ' + (R.ch + 1), at: Date.now() };
+    const obj = { ch: R.ch, bi: 0, delta: 0, frac: (R.ch + 1) / R.doc.pages, chTitle: 'صفحة ' + (R.ch + 1), at: Date.now() };
+    S.pos[R.id] = obj;
+    persistPosSync(R.id, obj);
     await DB.put('kv', S.pos, 'pos');
     renderContinue();
     return;
   }
   const { bi, delta } = currentBlock();
   const frac = overallFraction();
-  S.pos[R.id] = { ch: R.ch, bi, delta: Math.round(delta), frac, chTitle: R.chTitle, at: Date.now() };
+  const obj = { ch: R.ch, bi, delta: Math.round(delta), frac, chTitle: R.chTitle, at: Date.now() };
+  S.pos[R.id] = obj;
+  persistPosSync(R.id, obj);
   await DB.put('kv', S.pos, 'pos');
   renderContinue();
 }
@@ -719,21 +743,35 @@ function resume(id) {
   else openReader(id, 0);
 }
 
-window.addEventListener('visibilitychange', () => { if (document.hidden) savePos(); });
-window.addEventListener('pagehide', () => savePos());
+function savePosSyncOnly() {
+  if (!R.doc || !R.id) return;
+  let obj;
+  if (R.doc.isPdf) {
+    obj = { ch: R.ch, bi: 0, delta: 0, frac: (R.ch + 1) / R.doc.pages, chTitle: 'صفحة ' + (R.ch + 1), at: Date.now() };
+  } else {
+    const { bi, delta } = currentBlock();
+    obj = { ch: R.ch, bi, delta: Math.round(delta), frac: overallFraction(), chTitle: R.chTitle, at: Date.now() };
+  }
+  S.pos[R.id] = obj;
+  persistPosSync(R.id, obj);
+  DB.put('kv', S.pos, 'pos');
+}
+window.addEventListener('visibilitychange', () => { if (document.hidden) savePosSyncOnly(); });
+window.addEventListener('pagehide', savePosSyncOnly);
+window.addEventListener('blur', () => { if (R.doc) savePosSyncOnly(); });
 
 /* --- أزرار القارئ --- */
 $('#rd-back').onclick = () => closeReader();
 $('#rd-toc').onclick = openToc;
 $('#rd-toc2').onclick = openToc;
 $('#rd-aa').onclick = openAa;
-$('#rd-mark').onclick = () => addBookmark('');
+$('#rd-mark').onclick = () => { if (R.doc && R.doc.isPdf) return toast('العلامات للكتب النصية'); addBookmark(''); };
 $('#rd-minus').onclick = () => stepFont(-1);
 $('#rd-plus').onclick = () => stepFont(1);
 $('#rd-slider').addEventListener('input', e => {
   if (R.doc && R.doc.isPdf) {
     const pg = Math.round((+e.target.value / 1000) * Math.max(1, R.doc.pages - 1));
-    if (pg !== R.ch) { R.ch = pg; renderPdfPage(); }
+    if (pg !== R.ch) { R.ch = pg; renderPdfPage(); savePosNow(); }
     return;
   }
   const sc = $('#rd-scroll');

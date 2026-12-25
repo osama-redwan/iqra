@@ -1,5 +1,5 @@
 /* اقرأ — عامل الخدمة */
-const V = 'iqra-v4';
+const V = 'iqra-v5';
 const SHELL = [
   './', './index.html', './assets/app.css', './assets/app.js',
   './manifest.webmanifest', './fonts/amiri-400.woff2', './fonts/amiri-700.woff2',
