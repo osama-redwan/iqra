@@ -495,21 +495,25 @@ function goChapter(d) {
 }
 
 function chapterFraction() {
+  if (!R.doc) return 0;
   const sc = $('#rd-scroll');
   if (sc.scrollHeight <= sc.clientHeight + 4) return 1;
   return Math.min(1, sc.scrollTop / (sc.scrollHeight - sc.clientHeight));
 }
 function overallFraction() {
+  if (!R.doc) return 0;
   const n = R.doc.chapters.length;
   return Math.min(1, (R.ch + chapterFraction()) / n);
 }
 function updateProgress() {
+  if (!R.doc) return;
   const f = overallFraction();
   $('#rd-progress i').style.width = (f * 100).toFixed(2) + '%';
   $('#rd-pos').textContent = ar(Math.round(f * 100)) + '٪';
 }
 
 function currentBlock() {
+  if (!R.doc) return { bi: 0, delta: 0 };
   const sc = $('#rd-scroll'), srect = sc.getBoundingClientRect();
   const els = $$('#rd-article [data-bi]');
   let bi = 0, delta = 0;
