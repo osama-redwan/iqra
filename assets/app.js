@@ -768,7 +768,7 @@ $('#rd-article').addEventListener('click', e => {
 /* --- التحديد: نسخ / تمييز / ملاحظة / مشاركة --- */
 const selMenu = $('#sel-menu');
 let selInfo = null;
-function hideSelMenu() { selMenu.hidden = true; selInfo = null; }
+function hideSelMenu() { selMenu.hidden = true; }
 
 document.addEventListener('selectionchange', () => {
   const art = $('#rd-article');
@@ -799,9 +799,13 @@ document.addEventListener('selectionchange', () => {
   selMenu.style.left = Math.max(8, Math.min(window.innerWidth - 230, rect.left + rect.width / 2 - 115)) + 'px';
 });
 
+$$('#sel-menu button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+
 $$('#sel-menu button').forEach(b => b.addEventListener('click', async () => {
   if (!selInfo) return;
-  const { text, bi, ch } = selInfo;
+  const { text, bi, ch, start, end } = selInfo;
+  const info = selInfo;
+  selInfo = null;
   const act = b.dataset.sel;
   hideSelMenu();
   try { window.getSelection().removeAllRanges(); } catch (e) {}
@@ -815,7 +819,7 @@ $$('#sel-menu button').forEach(b => b.addEventListener('click', async () => {
     return;
   }
   if (act === 'hl') {
-    S.highlights.push({ id: 'h' + Date.now().toString(36), bookId: R.id, ch, bi, text, start: selInfo.start, end: selInfo.end, at: Date.now() });
+    S.highlights.push({ id: 'h' + Date.now().toString(36), bookId: R.id, ch, bi, text, start, end, at: Date.now() });
     await DB.put('kv', S.highlights, 'highlights');
     applyHighlights();
     toast('تم التمييز');
