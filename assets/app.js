@@ -1248,8 +1248,8 @@ function cleanTitle(name) {
   let t = String(name).replace(/\.[^.]+$/, '').replace(/[\u200e\u200f]/g, '');
   t = t.replace(/[_]+/g, ' ').replace(/\s*-\s*/g, ' ').replace(/\s+/g, ' ').trim();
   const parts = t.split(' ').filter(w => {
-    if (/^[0-9a-f]{6,}$/i.test(w) && /[a-f]/i.test(w) && /[0-9]/.test(w)) return false;
-    if (/^[0-9a-f]{10,}$/i.test(w)) return false;
+    const hexish = /^[0-9a-f]+$/i.test(w);
+    if (hexish && w.length >= 6 && (/[a-f]/i.test(w) || w.length >= 7)) return false;
     return true;
   });
   while (parts.length > 1 && /^[0-9]{1,2}$/.test(parts[0])) parts.shift();
