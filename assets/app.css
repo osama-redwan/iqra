@@ -243,7 +243,7 @@ h1,h2,h3,h4,p{margin:0}
 .progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
 .reader-scroll{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;scroll-behavior:auto}
 .prose{
-  max-width:760px;margin:0 auto;padding:20px 20px 40px;
+  max-width:760px;margin:0 auto;padding:20px 20px 120px;
   font-family:var(--serif);
   font-size:var(--fs);line-height:var(--lh);
   color:var(--ink);text-align:right;
