@@ -11,7 +11,7 @@
    "series": null,
    "order": 0,
    "chapters": 5,
-   "chars": 207392,
+   "chars": 204962,
    "footnotes": 270
   },
   {
@@ -24,7 +24,7 @@
    "series": null,
    "order": 0,
    "chapters": 6,
-   "chars": 147037,
+   "chars": 144787,
    "footnotes": 250
   },
   {
@@ -37,7 +37,7 @@
    "series": null,
    "order": 0,
    "chapters": 5,
-   "chars": 232561,
+   "chars": 227584,
    "footnotes": 553
   },
   {
@@ -50,7 +50,7 @@
    "series": null,
    "order": 0,
    "chapters": 2,
-   "chars": 94535,
+   "chars": 94013,
    "footnotes": 58
   },
   {
@@ -63,7 +63,7 @@
    "series": null,
    "order": 0,
    "chapters": 9,
-   "chars": 969107,
+   "chars": 969089,
    "footnotes": 2
   },
   {
@@ -76,7 +76,7 @@
    "series": null,
    "order": 0,
    "chapters": 9,
-   "chars": 721787,
+   "chars": 717467,
    "footnotes": 480
   },
   {
@@ -89,7 +89,7 @@
    "series": null,
    "order": 0,
    "chapters": 8,
-   "chars": 256268,
+   "chars": 256241,
    "footnotes": 3
   },
   {
@@ -102,7 +102,7 @@
    "series": null,
    "order": 0,
    "chapters": 49,
-   "chars": 56819,
+   "chars": 56738,
    "footnotes": 9
   },
   {
@@ -128,7 +128,7 @@
    "series": null,
    "order": 0,
    "chapters": 23,
-   "chars": 144676,
+   "chars": 143443,
    "footnotes": 137
   },
   {
@@ -141,7 +141,7 @@
    "series": "عون الخطيب",
    "order": 1,
    "chapters": 61,
-   "chars": 762545,
+   "chars": 757091,
    "footnotes": 606
   },
   {
@@ -154,7 +154,7 @@
    "series": "عون الخطيب",
    "order": 2,
    "chapters": 63,
-   "chars": 765215,
+   "chars": 763973,
    "footnotes": 138
   },
   {
@@ -167,7 +167,7 @@
    "series": "عون الخطيب",
    "order": 3,
    "chapters": 26,
-   "chars": 411773,
+   "chars": 411224,
    "footnotes": 61
   }
  ]
