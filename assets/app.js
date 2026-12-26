@@ -590,20 +590,24 @@ function groupPdfLines(items) {
     const x = it.transform ? it.transform[4] : 0;
     let line = lines.find(l => Math.abs(l.y - y) < 3.2);
     if (!line) { line = { y, parts: [] }; lines.push(line); }
-    line.parts.push({ x, s: it.str });
+    line.parts.push({ x, s: it.str, w: it.width || 0, h: it.height || 10 });
   }
   lines.sort((a, b) => b.y - a.y);
-  const DIAC = /^[\u064b-\u0652\u0670\u06d6-\u06ed\u0640\s]*$/;
   return lines.map(l => {
     l.parts.sort((a, b) => b.x - a.x);          // من اليمين إلى اليسار
     let out = '';
+    let prev = null;
     for (const p of l.parts) {
-      const s = p.s;
-      if (!s) continue;
-      if (!out) { out = s; continue; }
-      const joinNoSpace = DIAC.test(s) || DIAC.test(out.slice(-2)) || /[\u064b-\u0652]$/.test(out);
-      out += (joinNoSpace ? '' : ' ') + s;
+      const str = p.s;
+      if (!str) continue;
+      if (!out) { out = str; prev = p; continue; }
+      const gap = prev ? (prev.x - p.x - (p.w || 0)) : 0;
+      const thresh = Math.max(1.2, (p.h || 10) * 0.18);
+      const needSpace = gap > thresh || /[\u060c.:!?\u061b\u061f»\]]$/.test(out);
+      out += (needSpace ? ' ' : '') + str;
+      prev = p;
     }
+    try { out = out.normalize('NFKC'); } catch (e) {}
     return out.replace(/\s+/g, ' ').trim();
   }).filter(Boolean);
 }
