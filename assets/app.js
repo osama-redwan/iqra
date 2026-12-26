@@ -1604,7 +1604,7 @@ function renderSettings() {
     <div class="set-group">
       <div class="set-row"><div class="sr-label">كتب المكتبة<span class="sr-hint">${ar(total)} كتابًا · ${ar(S.marks.length)} علامة</span></div></div>
       <div class="set-row" id="offline-row"><div class="sr-label">الكتب المحفوظة على الجهاز<span class="sr-hint">جارٍ الفحص…</span></div></div>
-      <div class="set-row"><div class="sr-label">تحديث التطبيق<span class="sr-hint">افتح التطبيق مرة بعد كل تحديث</span></div>
+      <div class="set-row"><div class="sr-label">تحديث التطبيق<span class="sr-hint">الإصدار <span id="st-ver">—</span> · يصل التحديث تلقائيًا عند فتح التطبيق</span></div>
         <button class="icon-btn" id="st-update">تحديث</button></div>
     </div>
     <div class="set-group">
@@ -1617,6 +1617,8 @@ function renderSettings() {
   $('#st-fs').addEventListener('input', e => { S.settings.fs = +e.target.value; saveSettings(); $('#st-fs').previousElementSibling.querySelector('.sr-hint').textContent = ar(S.settings.fs) + ' نقطة'; });
   $$('#st-theme button').forEach(b => b.onclick = () => { S.settings.theme = b.dataset.theme; saveSettings(); renderSettings(); });
   $$('#st-font button').forEach(b => b.onclick = () => { S.settings.font = b.dataset.font; saveSettings(); renderSettings(); });
+  const verEl = $('#st-ver');
+  if (verEl) { const sc = document.querySelector('script[src*="assets/app.js"]'); const vm = String(sc && sc.getAttribute('src')).match(/v=(\d+)/); verEl.textContent = vm ? vm[1] : '؟'; }
   $('#st-update').onclick = async () => {
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
