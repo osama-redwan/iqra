@@ -582,6 +582,12 @@ async function openPdfReader(id, page) {
   await renderPdfPage();
 }
 
+// بعض ملفات PDF تخزّن رابطة لام-ألف بترتيب معكوس (مثال: «األولى» بدل «الأولى»)
+function fixArabicPdf(s) {
+  return s
+    .replace(/\u0627([\u0623\u0625\u0622])\u0644/g, (m, h) => '\u0627\u0644' + h);
+}
+
 function groupPdfLines(items) {
   const lines = [];
   for (const it of items) {
@@ -608,6 +614,7 @@ function groupPdfLines(items) {
       prev = p;
     }
     try { out = out.normalize('NFKC'); } catch (e) {}
+    out = fixArabicPdf(out);
     return out.replace(/\s+/g, ' ').trim();
   }).filter(Boolean);
 }
@@ -631,7 +638,9 @@ function pdfPagesToChapters(pages) {
     const blocks = [];
     let buf = '';
     for (const ln of lines) {
-      buf = buf ? buf + ' ' + ln : ln;
+      if (!buf) buf = ln;
+      else if (/\u0640\s*$/.test(buf)) buf = buf.replace(/\u0640+\s*$/, '') + ln.replace(/^\s*\u0640+/, '');
+      else buf = buf + ' ' + ln;
       if (AR_END.test(ln) || buf.length > 420) { blocks.push({ k: 'p', t: esc(buf) }); buf = ''; }
     }
     if (buf.trim()) blocks.push({ k: 'p', t: esc(buf) });
@@ -662,14 +671,14 @@ async function openPdfAsText(id, page) {
   startReading();
   history.pushState({ reader: true }, '');
 
-  const cached = await DB.get('kv', 'pdftext.' + id);
+  const cached = await DB.get('kv', 'pdftext.v2.' + id);
   let chapters;
   if (cached && cached.pages === pdf.numPages) {
     chapters = cached.chapters;
   } else {
     const pages = await extractPdfText(pdf);
     chapters = pdfPagesToChapters(pages);
-    DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.' + id);
+    DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.v2.' + id);
   }
   const totalChars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
   if (totalChars < 200) {
