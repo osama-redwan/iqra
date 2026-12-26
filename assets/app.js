@@ -385,7 +385,7 @@ async function openBook(id, push = true) {
     <div class="section"><h3>العلامات والملاحظات</h3><div id="book-marks-wrap"></div></div>`;
 
   if (meta.type === 'pdf') {
-    $('#book-toc-wrap').innerHTML = `<div class="set-note">هذا الكتاب ملف PDF محفوظ في التطبيق. يفتح في عارض الجهاز.</div>`;
+    $('#book-toc-wrap').innerHTML = `<div class="set-note">هذا الكتاب ملف PDF محفوظ في التطبيق. يُقرأ داخل التطبيق على صور صفحاته كما طُبعت، وله وضع «النص» للبحث وتكبير الخط.</div>`;
     $('#btn-read').textContent = p ? 'أكمل القراءة' : 'اقرأ الآن';
     $('#btn-read').addEventListener('click', () => openPdfAsText(id));
     const ext = $('#btn-pdf-ext');
@@ -666,29 +666,19 @@ async function openPdfAsText(id, page) {
   catch (e) { return toast('تعذّرت قراءة الملف'); }
 
   R.id = id;
-  R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title, mode: 'text' };
+  // ملفات PDF تُفتح على الصفحة كما طُبعت (وضع الصورة) افتراضيًا، والنص خيار للبحث وتكبير الخط
+  R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title, mode: 'image' };
   const imgBtn = $('#rd-img');
-  if (imgBtn) { imgBtn.hidden = false; imgBtn.textContent = 'الصورة'; }
+  if (imgBtn) { imgBtn.hidden = false; imgBtn.textContent = 'النص'; }
   $('#view-reader').hidden = false;
   $('#rd-book').textContent = meta.title;
   $('#rd-article').classList.remove('pdf-mode');
   markTheme();
   startReading();
   history.pushState({ reader: true }, '');
-
-  const chapters = await ensurePdfText();
-  const totalChars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
-  if (totalChars < 200) {
-    R.doc.mode = 'image';
-    R.ch = Math.max(0, Math.min(page != null ? page : (S.pos[id]?.ch || 0), pdf.numPages - 1));
-    if (imgBtn) imgBtn.textContent = 'النص';
-    await renderPdfPage();
-    return;
-  }
   const saved = S.pos[id]?.ch || 0;
-  R.ch = Math.max(0, Math.min(page != null ? page : saved, chapters.length - 1));
-  R.savedBi = null;
-  renderChapter();
+  R.ch = Math.max(0, Math.min(page != null ? page : saved, pdf.numPages - 1));
+  await renderPdfPage();
 }
 
 async function ensurePdfText() {
@@ -723,9 +713,14 @@ async function renderPdfPage() {
   canvas.width = Math.round(vp.width);
   canvas.height = Math.round(vp.height);
   canvas.style.width = '100%';
+  // اتجاه الرسم يجب أن يكون من اليسار: الصفحة تُرسم حرفًا حرفًا بإحداثياتها،
+  // فإذا ورث الـcanvas اتجاه الصفحة (rtl) انعكست الحروف وقراءتها في كل ملفات PDF
+  canvas.style.direction = 'ltr';
   canvas.dataset.page = String(R.ch);
   art.appendChild(canvas);
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+  const ctx = canvas.getContext('2d');
+  ctx.direction = 'ltr';
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
   $('#rd-chapter').textContent = 'صفحة ' + ar(R.ch + 1) + ' من ' + ar(R.doc.pages);
   renderChapterNav();
   updateProgress();
@@ -1424,7 +1419,7 @@ function openAdd() {
     $('#add-form').hidden = false;
     const ext = (f.name.split('.').pop() || '').toLowerCase();
     $('#add-note').innerHTML = `<div class="set-note">${ext === 'pdf'
-      ? 'ملف PDF سيُحفظ كما هو ويُفتح في عارض الجهاز.'
+      ? 'ملف PDF سيُحفظ كما هو ويُفتح على صور صفحاته كما طُبعت، مع وضع «النص» للبحث وتكبير الخط.'
       : 'سيُحوَّل النص إلى فصول وفقرات مع عناوينه.'} (${ar(Math.round(f.size / 1024))} ك.ب)</div>`;
   });
   $('#add-go').onclick = async () => {
