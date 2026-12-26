@@ -666,18 +666,29 @@ async function openPdfAsText(id, page) {
   catch (e) { return toast('تعذّرت قراءة الملف'); }
 
   R.id = id;
-  // ملفات PDF تُفتح على الصفحة كما طُبعت (وضع الصورة) افتراضيًا، والنص خيار للبحث وتكبير الخط
-  R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title, mode: 'image' };
+  R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title, mode: 'text' };
   const imgBtn = $('#rd-img');
-  if (imgBtn) { imgBtn.hidden = false; imgBtn.textContent = 'النص'; }
+  if (imgBtn) { imgBtn.hidden = false; imgBtn.textContent = 'الصورة'; }
   $('#view-reader').hidden = false;
   $('#rd-book').textContent = meta.title;
+  $('#rd-article').classList.remove('pdf-mode');
   markTheme();
   startReading();
   history.pushState({ reader: true }, '');
+
+  const chapters = await ensurePdfText();
+  const totalChars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
+  if (totalChars < 200) {
+    R.doc.mode = 'image';
+    R.ch = Math.max(0, Math.min(page != null ? page : (S.pos[id]?.ch || 0), pdf.numPages - 1));
+    if (imgBtn) imgBtn.textContent = 'النص';
+    await renderPdfPage();
+    return;
+  }
   const saved = S.pos[id]?.ch || 0;
-  R.ch = Math.max(0, Math.min(page != null ? page : saved, pdf.numPages - 1));
-  await renderPdfPage();
+  R.ch = Math.max(0, Math.min(page != null ? page : saved, chapters.length - 1));
+  R.savedBi = null;
+  renderChapter();
 }
 
 async function ensurePdfText() {
