@@ -610,7 +610,10 @@ function groupPdfLines(items) {
       if (!out) { out = str; prev = p; continue; }
       const gap = prev ? (prev.x - p.x - (p.w || 0)) : 0;
       const thresh = Math.max(1.2, (p.h || 10) * 0.18);
-      const needSpace = gap > thresh || /[\u060c.:!?\u061b\u061f»\]]$/.test(out);
+      // الحركات والتطويل تأتي أجزاءً منفصلة؛ تُلصق بالكلمة ولا تُفصل بمسافة
+      const marks = /^[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]+$/.test(str);
+      const glue = marks || /\u0640$/.test(out) || /^\u0640/.test(str);
+      const needSpace = !glue && (gap > thresh || /[\u060c.:!?\u061b\u061f»\]]$/.test(out));
       out += (needSpace ? ' ' : '') + str;
       prev = p;
     }
@@ -672,14 +675,14 @@ async function openPdfAsText(id, page) {
   startReading();
   history.pushState({ reader: true }, '');
 
-  const cached = await DB.get('kv', 'pdftext.v2.' + id);
+  const cached = await DB.get('kv', 'pdftext.v3.' + id);
   let chapters;
   if (cached && cached.pages === pdf.numPages) {
     chapters = cached.chapters;
   } else {
     const pages = await extractPdfText(pdf);
     chapters = pdfPagesToChapters(pages);
-    DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.v2.' + id);
+    DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.v3.' + id);
   }
   const totalChars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
   if (totalChars < 200) {
