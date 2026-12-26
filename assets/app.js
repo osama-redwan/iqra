@@ -666,17 +666,25 @@ async function openPdfAsText(id, page) {
   catch (e) { return toast('تعذّرت قراءة الملف'); }
 
   R.id = id;
-  R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title, mode: 'text' };
+  // ملفات PDF تُفتح على الصفحة كما طُبعت (وضع الصورة) افتراضيًا، والنص خيار للبحث وتكبير الخط
+  R.doc = { isPdf: true, pdf, pages: pdf.numPages, title: meta.title, mode: 'image' };
   const imgBtn = $('#rd-img');
-  if (imgBtn) { imgBtn.hidden = false; imgBtn.textContent = 'الصورة'; }
+  if (imgBtn) { imgBtn.hidden = false; imgBtn.textContent = 'النص'; }
   $('#view-reader').hidden = false;
   $('#rd-book').textContent = meta.title;
-  $('#rd-article').classList.remove('pdf-mode');
-  $('#rd-article').innerHTML = '<div class="set-note" style="padding:24px 8px;text-align:center">جارٍ تجهيز نص الكتاب…</div>';
   markTheme();
   startReading();
   history.pushState({ reader: true }, '');
+  const saved = S.pos[id]?.ch || 0;
+  R.ch = Math.max(0, Math.min(page != null ? page : saved, pdf.numPages - 1));
+  await renderPdfPage();
+}
 
+async function ensurePdfText() {
+  if (R.doc.chapters) return R.doc.chapters;
+  const id = R.id, pdf = R.doc.pdf;
+  $('#rd-article').classList.remove('pdf-mode');
+  $('#rd-article').innerHTML = '<div class="set-note" style="padding:24px 8px;text-align:center">جارٍ تجهيز نص الكتاب…</div>';
   const cached = await DB.get('kv', 'pdftext.v4.' + id);
   let chapters;
   if (cached && cached.pages === pdf.numPages) {
@@ -686,19 +694,8 @@ async function openPdfAsText(id, page) {
     chapters = pdfPagesToChapters(pages);
     DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.v4.' + id);
   }
-  const totalChars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
-  if (totalChars < 200) {
-    R.doc.mode = 'image';
-    R.ch = Math.max(0, Math.min(S.pos[id]?.ch || 0, pdf.numPages - 1));
-    const ib2 = $('#rd-img'); if (ib2) ib2.textContent = 'النص';
-    await renderPdfPage();
-    return;
-  }
   R.doc.chapters = chapters;
-  const saved = S.pos[id]?.ch || 0;
-  R.ch = Math.max(0, Math.min(page != null ? page : saved, chapters.length - 1));
-  R.savedBi = null;
-  renderChapter();
+  return chapters;
 }
 
 async function renderPdfPage() {
@@ -1126,6 +1123,12 @@ function pdfImageMode() { return !!(R.doc && R.doc.isPdf && R.doc.mode === 'imag
 async function togglePdfMode() {
   if (!R.doc || !R.doc.isPdf) return;
   if (R.doc.mode === 'image') {
+    const chapters = await ensurePdfText();
+    const totalChars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
+    if (totalChars < 200) {
+      await renderPdfPage();
+      return toast('لا نص في هذا الملف؛ يبقى على وضع الصورة');
+    }
     R.doc.mode = 'text';
     $('#rd-article').classList.remove('pdf-mode');
     $('#rd-img').textContent = 'الصورة';
@@ -1141,6 +1144,20 @@ async function togglePdfMode() {
 function openToc() {
   const doc = R.doc;
   openSheet('toc');
+  if (pdfImageMode() && !doc.chapters) {
+    const prows = [];
+    for (let i = 0; i < doc.pages; i++) {
+      prows.push(`<div class="toc-row ${i === R.ch ? 'lvl3' : ''}" data-pg="${i}"><span class="tr-n">${ar(i + 1)}</span><span class="tr-t">صفحة ${ar(i + 1)}</span>${i === R.ch ? '<span class="tr-cur">هنا</span>' : ''}</div>`);
+    }
+    $('#toc-body').innerHTML = `<div class="toc-list">${prows.join('')}</div>`;
+    $$('#toc-body .toc-row').forEach(r => r.addEventListener('click', async () => {
+      closeSheets();
+      R.ch = +r.dataset.pg;
+      await renderPdfPage();
+      savePosNow();
+    }));
+    return;
+  }
   const rows = [];
   doc.chapters.forEach((c, i) => {
     rows.push(`<div class="toc-row ${i === R.ch ? 'lvl3' : ''}" data-ch="${i}"><span class="tr-n">${ar(i + 1)}</span><span class="tr-t">${esc(c.t || 'فصل')}</span>${i === R.ch ? '<span class="tr-cur">هنا</span>' : ''}</div>`);
