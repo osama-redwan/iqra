@@ -1,5 +1,5 @@
 /* اقرأ — عامل الخدمة */
-const V = 'iqra-v9';
+const V = 'iqra-v10';
 const SHELL = [
   './', './index.html', './assets/app.css', './assets/app.js',
   './manifest.webmanifest', './fonts/amiri-400.woff2', './fonts/amiri-700.woff2',
@@ -18,6 +18,10 @@ self.addEventListener('activate', e => {
   );
 });
 
+self.addEventListener('message', e => {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -26,7 +30,7 @@ self.addEventListener('fetch', e => {
 
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req).then(r => {
+      fetch(req, { cache: 'no-store' }).then(r => {
         caches.open(V).then(c => c.put('./index.html', r.clone()));
         return r;
       }).catch(() => caches.match('./index.html'))

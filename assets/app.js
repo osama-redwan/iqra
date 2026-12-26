@@ -472,7 +472,8 @@ function bookMenu(id) {
     cb.checked ? list.add(cb.dataset.sh) : list.delete(cb.dataset.sh);
     S.assign[id] = [...list];
     await DB.put('kv', S.assign, 'assign');
-    toast('تم تحديث الرف');
+    renderChips(); renderShelves();
+    toast(cb.checked ? 'أُضيف إلى الرف' : 'أُزيل من الرف');
   }));
   const ms = $('#m-search'); if (ms) ms.onclick = () => { closeSheets(); openSearch(id); };
   const mc = $('#m-cover'), mci = $('#m-cover-in');
@@ -746,6 +747,7 @@ async function openReader(id, ch = 0, bi = null, delta = 0) {
   R.savedBi = bi; R.savedDelta = delta;
   $('#view-reader').hidden = false;
   markTheme();
+  if (ch > 0) toast('متابعة من: ' + (S.pos[id]?.chTitle || 'الفصل ' + ar(ch + 1)));
   startReading();
   history.pushState({ reader: true }, '');
   renderChapter();
@@ -1302,7 +1304,11 @@ function renderShelves() {
   }));
   $$('.sc-del', wrap).forEach(b => b.addEventListener('click', async e => {
     e.stopPropagation();
-    if (!confirm('حذف الرف؟ الكتب تبقى في المكتبة.')) return;
+    if (!b.dataset.armed) {
+      b.dataset.armed = '1'; b.textContent = 'تأكيد الحذف';
+      setTimeout(() => { if (b.dataset.armed) { delete b.dataset.armed; b.textContent = 'حذف'; } }, 3500);
+      return;
+    }
     S.shelves = S.shelves.filter(s => s.id !== b.dataset.del);
     Object.keys(S.assign).forEach(k => { S.assign[k] = S.assign[k].filter(x => x !== b.dataset.del); });
     await DB.put('kv', S.shelves, 'shelves'); await DB.put('kv', S.assign, 'assign');
@@ -1310,13 +1316,25 @@ function renderShelves() {
     renderShelves(); renderLibrary(); toast('حُذف الرف');
   }));
 }
-$('#shelf-new').onclick = async () => {
-  const name = prompt('اسم الرف الجديد');
-  if (!name || !name.trim()) return;
-  S.shelves.push({ id: 's' + Date.now().toString(36), name: name.trim(), at: Date.now() });
+function toggleShelfForm(show) {
+  const f = $('#shelf-new-form'); if (!f) return;
+  const on = show == null ? f.hidden : show;
+  f.hidden = !on;
+  if (on) { const i = $('#shelf-name'); i.value = ''; i.focus(); }
+}
+$('#shelf-new').onclick = () => toggleShelfForm();
+$('#shelf-cancel').onclick = () => toggleShelfForm(false);
+async function createShelf() {
+  const nm = ($('#shelf-name').value || '').trim();
+  if (!nm) return toast('اكتب اسم الرف');
+  if (S.shelves.some(x => x.name === nm)) return toast('هذا الرف موجود');
+  S.shelves.push({ id: 's' + Date.now().toString(36), name: nm, at: Date.now() });
   await DB.put('kv', S.shelves, 'shelves');
-  renderShelves(); renderChips(); toast('أُنشئ الرف');
-};
+  toggleShelfForm(false);
+  renderShelves(); renderChips(); toast('أُنشئ الرف: ' + nm);
+}
+$('#shelf-create').onclick = createShelf;
+$('#shelf-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); createShelf(); } });
 
 /* ------------------------- إضافة كتاب ------------------------- */
 function openAdd() {
@@ -1627,8 +1645,31 @@ if ('serviceWorker' in navigator) {
     reloading = true;
     location.reload();
   });
+  const swRegister = () => navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    swRegister();
     navigator.serviceWorker.getRegistration().then(r => { if (r) r.update().catch(() => {}); }).catch(() => {});
   });
+
+  // التطبيق المثبّت يبقى مفتوحًا أيامًا، فلا يصل التحديث. نفحص عند كل عودة إليه.
+  let checking = false;
+  async function checkBuild() {
+    if (checking || !navigator.onLine) return;
+    checking = true;
+    try {
+      const cur = (document.querySelector('script[src*="assets/app.js"]') || {}).getAttribute
+        ? document.querySelector('script[src*="assets/app.js"]').getAttribute('src') : '';
+      const curV = (String(cur).match(/v=(\d+)/) || [])[1] || '';
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.update) { try { await reg.update(); } catch (e) {} }
+      if (reg && reg.waiting) { reg.waiting.postMessage({ type: 'SKIP_WAITING' }); return; }
+      const r = await fetch('./index.html', { cache: 'no-store' });
+      const html = await r.text();
+      const m = html.match(/assets\/app\.js\?v=(\d+)/);
+      if (curV && m && m[1] !== curV) { location.reload(); return; }
+    } catch (e) {} finally { checking = false; }
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(checkBuild, 400); });
+  window.addEventListener('focus', () => { setTimeout(checkBuild, 400); });
+  setTimeout(checkBuild, 4000);
 }

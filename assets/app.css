@@ -444,3 +444,8 @@ html[data-theme="dark"] .prose mark.hl{background:#6b5a1e;color:#f3ecd9}
 /* ===== قارئ PDF ===== */
 .prose.pdf-mode{padding:10px 10px 20px;background:var(--surface-2)}
 .prose.pdf-mode canvas{width:100%;height:auto;display:block;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.15);background:#fff}
+
+/* نموذج إنشاء رف داخل الصفحة (بدل نافذة prompt) */
+.shelf-new-form{display:flex;gap:8px;align-items:center;padding:12px 16px;background:var(--card,#fff);border-bottom:1px solid var(--line,#e6e0d4);flex-wrap:wrap}
+.shelf-new-form input{flex:1 1 160px;min-width:140px;padding:10px 12px;border:1px solid var(--line,#d9d2c4);border-radius:10px;font:inherit;background:transparent;color:inherit}
+.shelf-new-form .btn{flex:0 0 auto;padding:10px 16px}

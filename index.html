@@ -106,6 +106,11 @@
       <div class="brand"><h1>الرفوف</h1><p class="brand-sub">رتّب مكتبتك كما تحب</p></div>
       <button class="icon-btn" id="shelf-new">رف جديد</button>
     </header>
+    <div id="shelf-new-form" class="shelf-new-form" hidden>
+      <input id="shelf-name" type="text" placeholder="اسم الرف الجديد" maxlength="40" enterkeyhint="done">
+      <button class="btn" id="shelf-create">إنشاء</button>
+      <button class="btn ghost" id="shelf-cancel">إلغاء</button>
+    </div>
     <div id="shelves-list" class="shelf-list"></div>
     <div class="foot-space"></div>
   </section>
@@ -169,6 +174,6 @@
 
   <div class="toast" id="toast" hidden></div>
 </div>
-<script src="./assets/app.js?v=26"></script>
+<script src="./assets/app.js?v=27"></script>
 </body>
 </html>
