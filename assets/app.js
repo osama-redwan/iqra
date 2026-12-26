@@ -586,6 +586,8 @@ async function openPdfReader(id, page) {
 // بعض ملفات PDF تخزّن رابطة لام-ألف بترتيب معكوس (مثال: «األولى» بدل «الأولى»)
 function fixArabicPdf(s) {
   return s
+    .replace(/\s+([\u064B-\u065F\u0670])/g, '$1')      // الحركة تُلصق بالحرف قبلها
+    .replace(/\s*\u0640\s*/g, '\u0640')                // التطويل داخل الكلمة
     .replace(/\u0627([\u0623\u0625\u0622])\u0644/g, (m, h) => '\u0627\u0644' + h);
 }
 
@@ -675,14 +677,14 @@ async function openPdfAsText(id, page) {
   startReading();
   history.pushState({ reader: true }, '');
 
-  const cached = await DB.get('kv', 'pdftext.v3.' + id);
+  const cached = await DB.get('kv', 'pdftext.v4.' + id);
   let chapters;
   if (cached && cached.pages === pdf.numPages) {
     chapters = cached.chapters;
   } else {
     const pages = await extractPdfText(pdf);
     chapters = pdfPagesToChapters(pages);
-    DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.v3.' + id);
+    DB.put('kv', { pages: pdf.numPages, chapters, at: Date.now() }, 'pdftext.v4.' + id);
   }
   const totalChars = chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + b.t.length, 0), 0);
   if (totalChars < 200) {
