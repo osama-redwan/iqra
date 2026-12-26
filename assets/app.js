@@ -1668,7 +1668,13 @@ if ('serviceWorker' in navigator) {
       const r = await fetch('./index.html', { cache: 'no-store' });
       const html = await r.text();
       const m = html.match(/assets\/app\.js\?v=(\d+)/);
-      if (curV && m && m[1] !== curV) { location.reload(); return; }
+      if (curV && m && m[1] !== curV) {
+        let tried = '';
+        try { tried = sessionStorage.getItem('iqra.buildReload') || ''; } catch (e) {}
+        if (tried === m[1]) return;                       // جُرّب مرة واحدة، لا تكرار التحديث
+        try { sessionStorage.setItem('iqra.buildReload', m[1]); } catch (e) {}
+        location.reload(); return;
+      }
     } catch (e) {} finally { checking = false; }
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(checkBuild, 400); });
